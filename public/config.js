@@ -9,4 +9,12 @@
  * When unset, the build-time environment value is used (which defaults to the same-origin `/api`
  * path, proxied by the dev server or reverse proxy).
  */
-window.__MEDIADOCK_CONFIG__ = window.__MEDIADOCK_CONFIG__ || {};
+// window.__MEDIADOCK_CONFIG__ = window.__MEDIADOCK_CONFIG__ || {};
+
+
+/**
+ * MediaDock production API configuration
+ */
+window.__MEDIADOCK_CONFIG__ = {
+  apiBaseUrl: 'https://media-downloader-backend-sq7i.onrender.com/api'
+};
