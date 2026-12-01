@@ -23,7 +23,14 @@ ENV NODE_ENV=production \
     LOG_LEVEL=info \
     ENABLE_YTDLP=true \
     YTDLP_PATH=yt-dlp \
-    YTDLP_JS_RUNTIMES=node
+    YTDLP_JS_RUNTIMES=node \
+    JOB_CONCURRENCY=1 \
+    YTDLP_EXTRACTOR_RETRIES=1 \
+    YTDLP_MAX_ATTEMPTS=2
+
+# Container hosts share egress IPs, so the image ships the conservative defaults explicitly rather
+# than relying on them: one extraction at a time, capped extractor retries, cached inspections
+# (INSPECT_CACHE_TTL_MS defaults to 120000 ms). See docs/DEPLOYMENT.md §9a.
 
 ARG INSTALL_YTDLP=true
 

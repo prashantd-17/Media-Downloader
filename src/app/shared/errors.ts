@@ -101,7 +101,8 @@ const BY_CODE: Record<string, FriendlyError> = {
   // ---------- the service ----------
   NETWORK_ERROR: {
     title: 'Connection interrupted',
-    message: 'Connection interrupted. Please check your internet and try again.',
+    // Also used when the server cannot reach the platform: both mean "nothing was lost, try again".
+    message: 'We couldn’t reach the platform just now. Please check your connection and try again.',
     canRetry: true,
     tone: 'danger',
   },
@@ -112,8 +113,11 @@ const BY_CODE: Record<string, FriendlyError> = {
     tone: 'warning',
   },
   RATE_LIMITED: {
-    title: 'Slow down for a moment',
-    message: 'Too many requests. Please wait a minute and try again.',
+    title: 'Too many requests right now',
+    // Covers both directions of throttling: this browser asking too often, and the platform limiting
+    // this server. Neither is the user's fault, and both clear on their own.
+    message: 'Requests are being limited at the moment. Please wait a minute and try again.',
+    hint: 'Platform limits on this server usually clear within an hour.',
     canRetry: true,
     tone: 'warning',
   },
@@ -164,6 +168,53 @@ const BY_CODE: Record<string, FriendlyError> = {
   },
   // The server-side engine classifications added with the stream-discovery fix. They are distinct
   // codes so the copy can be specific instead of collapsing into "something went wrong".
+  // ---- the nine engine categories (backend/src/services/processing/engine-errors.js) ----
+  VIDEO_UNAVAILABLE: {
+    title: 'This video is not available',
+    message: 'We couldn’t access this video. It may be private, removed, region-locked or age-restricted.',
+    canRetry: false,
+    tone: 'warning',
+  },
+  UNSUPPORTED_CONTENT: {
+    title: 'This video can’t be processed',
+    message: 'This kind of content can’t be downloaded here — for example DRM-protected titles or live streams.',
+    hint: 'Try a different video.',
+    canRetry: false,
+    tone: 'warning',
+  },
+  EMPTY_FORMATS: {
+    title: 'No downloadable quality found',
+    message: 'We couldn’t find a downloadable quality for this video right now.',
+    hint: 'This is usually temporary. Please try again in a little while.',
+    canRetry: true,
+    tone: 'warning',
+  },
+  PLAYER_CHALLENGE_FAILED: {
+    title: 'The video could not be read',
+    message: 'We couldn’t read this video’s streams. The platform may be challenging this server.',
+    hint: 'Please try again shortly.',
+    canRetry: true,
+    tone: 'warning',
+  },
+  EXTRACTION_FAILED: {
+    title: 'The video could not be read',
+    message: 'The platform sent something we couldn’t read. Please try again in a little while.',
+    canRetry: true,
+    tone: 'warning',
+  },
+  EXTRACTION_TIMEOUT: {
+    title: 'This is taking too long',
+    message: 'Reading this video took too long. Please try again in a moment.',
+    canRetry: true,
+    tone: 'warning',
+  },
+  PROCESS_FAILED: {
+    title: 'The server could not read this video',
+    message: 'The server couldn’t start its download engine for this video. Please try again in a moment.',
+    canRetry: true,
+    tone: 'danger',
+  },
+
   PROVIDER_NO_FORMATS: {
     title: 'No downloadable quality found',
     message: 'We couldn’t find a downloadable quality for this video right now.',

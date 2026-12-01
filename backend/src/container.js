@@ -34,6 +34,12 @@ export async function createContainer(config, { logger = createLogger({ level: c
     jsRuntimes: config.YTDLP_JS_RUNTIMES,
     logger: log,
     timeoutMs: config.INSPECT_TIMEOUT_MS,
+    extractorRetries: config.YTDLP_EXTRACTOR_RETRIES,
+    retry: {
+      maxAttempts: config.YTDLP_MAX_ATTEMPTS,
+      baseMs: config.YTDLP_RETRY_BASE_MS,
+      maxMs: config.YTDLP_RETRY_MAX_MS,
+    },
   });
 
   // Health probes run at boot so a misconfigured deployment fails visibly and early.

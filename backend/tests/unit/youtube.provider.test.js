@@ -162,7 +162,9 @@ describe('YouTubeProvider', () => {
 
     assert.equal(calls.count, 1, 'a failing dump must not be executed twice for one inspection');
     assert.equal(formats.videoFormats.length, 0);
-    assert.ok(formats.limitations.some((note) => /Stream discovery failed/.test(note)));
+    assert.ok(formats.limitations.some((note) => /could not complete/.test(note)));
+    // The failure is also flagged machine-readably, so it is never cached as a successful catalogue.
+    assert.equal(formats.discoveryFailed, true);
   });
 
   it('surfaces a stream discovery failure as a limitation, not a crash', async () => {

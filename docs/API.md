@@ -146,6 +146,9 @@ Returns what the source actually exposes — never a client-side quality ladder:
     "capabilities": { "platform": "youtube", "…": "…", "canCreateJob": true },
     "limitations": ["…"],
     "downloadable": true,
+    "discovery": { "status": "ok", "category": null, "retryable": false, "retryAfterSec": null },
+    "cached": false,
+    "cacheAgeMs": 0,
     "metadataError": null,
     "inspectedAt": "2026-01-01T00:00:00.000Z"
   }
@@ -168,6 +171,18 @@ Rules the backend enforces and the UI depends on:
   to the final file (that failure surfaces as `SOURCE_NO_VIDEO`).
 * `UNSUPPORTED_URL` (unknown host) and `UNSUPPORTED_PROVIDER` (known but disabled) are distinct
   codes so the UI can explain the difference.
+* `discovery` is the machine-readable outcome of stream discovery. `status: "failed"` means the
+  catalogue could not be built and `category` says why — one of `RATE_LIMITED`, `NETWORK_ERROR`,
+  `EXTRACTION_FAILED`, `PLAYER_CHALLENGE_FAILED`, `VIDEO_UNAVAILABLE`, `UNSUPPORTED_CONTENT`,
+  `EXTRACTION_TIMEOUT`, `EMPTY_FORMATS`, `PROCESS_FAILED`. It is never cached, so a retry re-asks the
+  platform. `retryAfterSec` is present only when the platform stated a wait.
+* `cached` / `cacheAgeMs` describe a short-lived server-side reuse of a **successful** inspection for
+  the same platform + content id (`INSPECT_CACHE_TTL_MS`, default 120 s). The cached catalogue carries
+  format ids only — never signed media URLs — so a download always re-resolves its URL from the
+  platform at the moment it starts.
+* A job request against media whose discovery failed answers `503` with
+  `error.code: "RATE_LIMITED"` (or the relevant category) and a `Retry-After` header when the
+  platform supplied one, instead of the generic `UNSUPPORTED_URL`.
 * Partial metadata is reported through `metadataError` while still returning real format data.
 
 ## Jobs

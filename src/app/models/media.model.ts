@@ -39,6 +39,33 @@ export interface MediaInspection {
   capabilities: InspectCapabilities;
   limitations: string[];
   downloadable: boolean;
+  /** Machine-readable outcome of stream discovery (server taxonomy), never shown to a user. */
+  discovery?: DiscoveryOutcome;
+  /** True when the server answered from its short-lived inspection cache. */
+  cached?: boolean;
+  cacheAgeMs?: number;
   metadataError: { code: string; message: string } | null;
   inspectedAt: string;
+}
+
+/**
+ * The nine server-side engine categories. Kept in sync with
+ * `backend/src/services/processing/engine-errors.js`; the UI only ever uses them to pick copy.
+ */
+export type EngineCategory =
+  | 'RATE_LIMITED'
+  | 'NETWORK_ERROR'
+  | 'EXTRACTION_FAILED'
+  | 'PLAYER_CHALLENGE_FAILED'
+  | 'VIDEO_UNAVAILABLE'
+  | 'UNSUPPORTED_CONTENT'
+  | 'EXTRACTION_TIMEOUT'
+  | 'EMPTY_FORMATS'
+  | 'PROCESS_FAILED';
+
+export interface DiscoveryOutcome {
+  status: 'ok' | 'failed';
+  category: EngineCategory | string | null;
+  retryable: boolean;
+  retryAfterSec: number | null;
 }

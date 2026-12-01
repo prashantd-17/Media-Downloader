@@ -6,8 +6,21 @@ import {
   ProviderError,
   TimeoutError,
 } from '../../utils/errors.js';
+import { delay } from '../../utils/async.js';
+import { currentRequestContext } from '../../utils/request-store.js';
+import { classifyEngineFailure, describeRetryAfter, ENGINE_CATEGORIES } from './engine-errors.js';
+import { DEFAULT_RETRY_POLICY, planRetry } from './retry-policy.js';
 
 const PROGRESS_PREFIX = '__MEDIADOCK_PROGRESS__';
+
+/** Correlation fields shared by every engine log line (never contains user or media content). */
+function requestFields(context = {}) {
+  return {
+    requestId: context.requestId ?? null,
+    platform: context.platform ?? null,
+    contentId: context.contentId ?? null,
+  };
+}
 
 /**
  * JavaScript runtimes handed to yt-dlp through `--js-runtimes`.
@@ -31,15 +44,35 @@ export const DEFAULT_JS_RUNTIMES = ['node'];
 export class YtDlpService {
   /**
    * @param {{ binaryPath: string, enabled: boolean, ffmpegPath?: string|null, jsRuntimes?: string[],
-   *           logger: any, timeoutMs?: number }} options
+   *           logger: any, timeoutMs?: number, extractorRetries?: number,
+   *           retry?: { maxAttempts?: number, baseMs?: number, maxMs?: number },
+   *           now?: () => number, random?: () => number }} options
    */
-  constructor({ binaryPath, enabled, ffmpegPath = null, jsRuntimes = DEFAULT_JS_RUNTIMES, logger, timeoutMs = 60_000 } = {}) {
+  constructor({
+    binaryPath,
+    enabled,
+    ffmpegPath = null,
+    jsRuntimes = DEFAULT_JS_RUNTIMES,
+    logger,
+    timeoutMs = 60_000,
+    extractorRetries = 1,
+    retry = {},
+    now = Date.now,
+    random = Math.random,
+  } = {}) {
     this.binaryPath = binaryPath;
     this.enabled = Boolean(enabled);
     this.ffmpegPath = ffmpegPath;
     this.jsRuntimes = normalizeJsRuntimes(jsRuntimes);
     this.logger = logger;
     this.timeoutMs = timeoutMs;
+    // yt-dlp's own extractor retries are noise here: they hide the first failure, spend the whole
+    // request budget (the production signature was ~34 s for one call) and make our backoff
+    // invisible. One extractor attempt per call, with retries owned by `dumpJson`.
+    this.extractorRetries = Math.max(0, Math.min(5, Number(extractorRetries) || 0));
+    this.retry = { ...DEFAULT_RETRY_POLICY, ...retry };
+    this.now = now;
+    this.random = random;
     this.probePromise = null;
     this.runtimeProbePromise = null;
     this.cachedStatus = { available: false, version: null, checked: false, reason: null };
@@ -120,8 +153,17 @@ export class YtDlpService {
     }
   }
 
-  async #spawnOnce(binaryPath, args, { timeoutMs = this.timeoutMs, signal, onStdoutLine, cwd, quiet = false } = {}) {
-    const started = Date.now();
+  async #spawnOnce(binaryPath, args, { timeoutMs = this.timeoutMs, signal, onStdoutLine, cwd, quiet = false, context = {} } = {}) {
+    const started = this.now();
+    const requestContext = currentRequestContext();
+    const diagnosticsContext = {
+      platform: context.platform ?? requestContext?.platform ?? null,
+      contentId: context.contentId ?? requestContext?.contentId ?? null,
+      requestId: context.requestId ?? requestContext?.requestId ?? null,
+      attempt: context.attempt ?? null,
+      maxAttempts: context.maxAttempts ?? null,
+      kind: context.kind ?? 'engine',
+    };
     return new Promise((resolve, reject) => {
       let child;
       try {
@@ -142,6 +184,7 @@ export class YtDlpService {
       };
       const timer = setTimeout(() => {
         child.kill('SIGKILL');
+        const classification = classifyEngineFailure(stderr, { timedOut: true });
         const diagnostics = buildEngineDiagnostics({
           binaryPath,
           args: this.#redactArgs(args),
@@ -149,14 +192,18 @@ export class YtDlpService {
           exitCode: null,
           signal: 'SIGKILL',
           timedOut: true,
-          durationMs: Date.now() - started,
+          durationMs: this.now() - started,
           stderr,
+          classification,
+          context: diagnosticsContext,
         });
-        this.logger?.warn?.('yt-dlp timed out', diagnostics);
-        const error = new TimeoutError('The media engine timed out.', {
-          code: 'YTDLP_TIMEOUT',
+        if (!quiet) this.logger?.warn?.('yt-dlp timed out', diagnostics);
+        const error = new TimeoutError(classification.message, {
+          code: ENGINE_CATEGORIES.EXTRACTION_TIMEOUT,
           details: { timeoutMs },
         });
+        error.category = ENGINE_CATEGORIES.EXTRACTION_TIMEOUT;
+        error.retryable = false;
         error.diagnostics = diagnostics;
         finish(reject, error);
       }, timeoutMs);
@@ -202,7 +249,7 @@ export class YtDlpService {
         // The call has already settled (timed out or cancelled): this close is the *consequence*,
         // and reporting it again would describe a kill as an engine failure.
         if (settled) return;
-        const durationMs = Date.now() - started;
+        const durationMs = this.now() - started;
         if (!quiet) {
           this.logger?.debug?.('engine process finished', {
             args: this.#redactArgs(args),
@@ -221,16 +268,29 @@ export class YtDlpService {
         const osCode = negativeErrnoToCode(code);
         if (osCode) {
           if (!quiet) {
-            this.logger?.warn?.('media engine could not be started', { binaryPath, osCode, args: this.#redactArgs(args) });
+            this.logger?.warn?.('media engine could not be started', { binaryPath, osCode, args: this.#redactArgs(args), ...diagnosticsContext });
           }
-          finish(reject, engineStartFailure({ code: osCode }, binaryPath));
+          const spawnError = classifyEngineFailure(stderr, { spawnFailed: true });
+          const failure = engineStartFailure({ code: osCode }, binaryPath);
+          failure.diagnostics = buildEngineDiagnostics({
+            binaryPath,
+            args: this.#redactArgs(args),
+            jsRuntimes: this.jsRuntimes,
+            exitCode: code,
+            signal: signalName,
+            durationMs,
+            stderr,
+            classification: spawnError,
+            context: diagnosticsContext,
+          });
+          finish(reject, failure);
           return;
         }
 
         // A non-zero exit is the only moment the real reason for a failed discovery exists. Keep it
         // in the logs (never in the HTTP response): without it a production failure is
         // indistinguishable from any other and cannot be diagnosed after the fact.
-        const reason = summarizeYtDlpError(stderr);
+        const classification = classifyEngineFailure(stderr, { exitCode: code });
         const diagnostics = buildEngineDiagnostics({
           binaryPath,
           args: this.#redactArgs(args),
@@ -240,16 +300,36 @@ export class YtDlpService {
           timedOut: false,
           durationMs,
           stderr,
-          classification: reason,
+          classification,
+          context: diagnosticsContext,
         });
-        if (!quiet) this.logger?.warn?.('yt-dlp exited non-zero', diagnostics);
+        // Note: this is the *process* verdict. The retry decision is logged one level up, in
+        // `#runWithRetries`, together with the attempt number and whether another one will follow.
+        if (!quiet) this.logger?.warn?.('engine process failed', diagnostics);
 
-        const error = new ProviderError(reason.message, {
-          code: reason.code,
-          // Only a non-sensitive, stable field is exposed to clients; stderr stays internal.
-          details: { exitCode: code ?? null, engine: 'yt-dlp' },
-          retryable: reason.retryable,
+        // When the platform told us how long to wait, say so — "try again in 2 minutes" is far more
+        // useful than "try again shortly", and it is the only actionable fact we have.
+        const message = classification.category === ENGINE_CATEGORIES.RATE_LIMITED
+          ? `${classification.message}${describeRetryAfter(classification.evidence.retryAfterSec)}`
+          : classification.message;
+        const error = new ProviderError(message, {
+          code: classification.category,
+          // A platform throttle is "try later" (503 + Retry-After), not a generic upstream fault.
+          status: classification.category === ENGINE_CATEGORIES.RATE_LIMITED ? 503 : 502,
+          // Only non-sensitive, stable fields are exposed to clients; stderr stays internal.
+          details: {
+            exitCode: code ?? null,
+            engine: 'yt-dlp',
+            reason: classification.reason,
+            httpStatus: classification.evidence.httpStatus,
+            retryAfterSec: classification.evidence.retryAfterSec,
+          },
+          retryable: classification.retryable,
         });
+        error.category = classification.category;
+        error.reason = classification.reason;
+        error.httpStatus = classification.evidence.httpStatus;
+        error.retryAfterSec = classification.evidence.retryAfterSec;
         error.diagnostics = diagnostics;
         finish(reject, error);
       });
@@ -270,7 +350,18 @@ export class YtDlpService {
    * suppressed — stderr is logged, never returned to clients.
    */
   #baseArgs() {
-    const args = ['--no-playlist', '--no-color', '--socket-timeout', '20', '--retries', '2'];
+    const args = [
+      '--no-playlist',
+      '--no-color',
+      '--socket-timeout',
+      '20',
+      // Fragment/HTTP retries for downloads stay generous; extractor retries are capped so one
+      // discovery call cannot silently burn the whole request budget.
+      '--retries',
+      '2',
+      '--extractor-retries',
+      String(this.extractorRetries),
+    ];
     for (const runtime of this.jsRuntimes) args.push('--js-runtimes', runtime);
     if (this.ffmpegPath) args.push('--ffmpeg-location', this.ffmpegPath);
     return args;
@@ -280,7 +371,7 @@ export class YtDlpService {
    * Returns yt-dlp's metadata JSON for a media item. No download happens here.
    * @param {string} url
    */
-  async dumpJson(url, { signal, timeoutMs } = {}) {
+  async dumpJson(url, { signal, timeoutMs, context = {} } = {}) {
     const status = await this.status();
     if (!status.available) {
       throw new MediaUnavailableError(
@@ -289,15 +380,110 @@ export class YtDlpService {
       );
     }
     const args = [...this.#baseArgs(), '--dump-single-json', '--skip-download', '--no-progress', url];
-    const { stdout } = await this.#run(args, { signal, timeoutMs: timeoutMs ?? Math.max(this.timeoutMs, 45_000) });
+    const budgetMs = timeoutMs ?? Math.max(this.timeoutMs, 45_000);
+    const { stdout } = await this.#runWithRetries(args, {
+      signal,
+      budgetMs,
+      context: { ...context, kind: context.kind ?? 'discovery' },
+    });
     try {
       return JSON.parse(stdout.trim().split('\n').filter(Boolean).pop() ?? '{}');
     } catch (error) {
-      throw new ProviderError('The media engine returned an unreadable metadata payload.', {
-        code: 'PROVIDER_MALFORMED_RESPONSE',
+      const classification = classifyEngineFailure('', { malformedJson: true });
+      throw new ProviderError(classification.message, {
+        code: classification.category,
+        details: { reason: classification.reason, engine: 'yt-dlp' },
         cause: error,
+        retryable: false,
       });
     }
+  }
+
+  /**
+   * Runs one engine call under a bounded retry policy.
+   *
+   * Retries exist for exactly two reasons: the platform said "slow down" (429 / explicit throttle
+   * text, with `Retry-After` honoured) or the connection failed. Everything else — private video,
+   * DRM, a bot check, an unreadable extractor — fails on the first attempt and stays failed, because
+   * retrying it only adds load to a server that the platform is already unwilling to serve.
+   *
+   * The attempt budget is the *whole* budget: each attempt gets whatever time is left, so enabling
+   * retries can never stretch a request past its timeout.
+   */
+  async #runWithRetries(args, { signal, budgetMs, context = {} }) {
+    const startedAt = this.now();
+    const deadlineAt = startedAt + budgetMs;
+    const maxAttempts = Math.max(1, this.retry.maxAttempts ?? 1);
+    // Resolve the correlation once, here, where we still hold the ambient request context.
+    const ambient = currentRequestContext();
+    const baseContext = {
+      requestId: context.requestId ?? ambient?.requestId ?? null,
+      platform: context.platform ?? ambient?.platform ?? null,
+      contentId: context.contentId ?? ambient?.contentId ?? null,
+      kind: context.kind ?? 'discovery',
+    };
+    let lastError = null;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      const remaining = deadlineAt - this.now();
+      const attemptContext = { ...baseContext, attempt, maxAttempts };
+      if (remaining < Math.min(this.retry.minAttemptMs ?? 1_000, budgetMs)) {
+        throw lastError ?? new TimeoutError('Reading this media took too long on the server. Please try again.', {
+          code: ENGINE_CATEGORIES.EXTRACTION_TIMEOUT,
+          details: { budgetMs },
+        });
+      }
+      try {
+        const result = await this.#run(args, { signal, timeoutMs: remaining, context: attemptContext });
+        if (attempt > 1) {
+          this.logger?.info?.('media engine recovered on retry', {
+            ...requestFields(attemptContext),
+            attempt,
+            maxAttempts,
+            durationMs: this.now() - startedAt,
+          });
+        }
+        return result;
+      } catch (error) {
+        lastError = error;
+        if (signal?.aborted || error?.name === 'AbortError' || error?.code === 'ABORT_ERR') throw error;
+
+        const category = error?.category ?? error?.details?.category ?? error?.code ?? null;
+        const decision = planRetry({
+          category,
+          attempt,
+          maxAttempts,
+          retryAfterSec: error?.retryAfterSec ?? error?.details?.retryAfterSec ?? null,
+          nowMs: this.now(),
+          deadlineAt,
+          minAttemptMs: this.retry.minAttemptMs,
+          baseMs: this.retry.baseMs,
+          maxMs: this.retry.maxMs,
+          random: this.random,
+        });
+
+        this.logger?.warn?.('engine attempt failed', {
+          ...requestFields(attemptContext),
+          category,
+          reason: error?.reason ?? error?.details?.reason ?? null,
+          httpStatus: error?.httpStatus ?? error?.details?.httpStatus ?? null,
+          retryAfterSec: error?.retryAfterSec ?? error?.details?.retryAfterSec ?? null,
+          attempt,
+          maxAttempts,
+          willRetry: decision.retry,
+          retryReason: decision.reason,
+          retryInMs: decision.retry ? decision.delayMs : null,
+          totalElapsedMs: this.now() - startedAt,
+        });
+
+        if (!decision.retry) throw error;
+
+        // Wait inside the same budget; an abort during the wait must surface as a cancellation.
+        await delay(decision.delayMs, { signal });
+      }
+    }
+
+    throw lastError;
   }
 
   /**
@@ -471,172 +657,28 @@ export function engineStartFailure(error, binaryPath) {
 }
 
 /**
- * Maps yt-dlp stderr into a stable, user-facing error taxonomy.
+ * Maps yt-dlp stderr into the stable engine taxonomy (see `services/processing/engine-errors.js`).
  *
- * The table is ordered most-specific first. Messages are what a *user* is allowed to see; `hint`
- * is operator guidance that is only ever logged (see `buildEngineDiagnostics`).
+ * Kept as a thin, backward-compatible wrapper: the classification itself now lives next to the
+ * retry policy so that "what failed" and "is it worth retrying" cannot drift apart, and so the
+ * nine categories can be tested without spawning a process.
+ *
+ * @param {string} stderr
+ * @returns {{ message: string, code: string, retryable: boolean, hint: string|null, reason: string,
+ *            evidence: { httpStatus: number|null, retryAfterSec: number|null, matched: string|null } }}
  */
-const JS_RUNTIME_FAILURE = [
-  /no supported javascript runtime|javascript runtime could be found|--js-runtimes/i,
-  'The server\'s media engine cannot decode this platform\'s player right now, so stream details are unavailable. This is a server configuration issue, not a problem with your link.',
-  'PROVIDER_JS_RUNTIME',
-  false,
-  'Ensure a JavaScript runtime is installed and enabled (YTDLP_JS_RUNTIMES, default "node").',
-];
-
 export function summarizeYtDlpError(stderr) {
-  const text = String(stderr ?? '');
-  const table = [
-    JS_RUNTIME_FAILURE,
-    [
-      /n challenge solving failed|signature solving failed|nsig|unable to extract (?:nsig|sig)|failed to extract signature/i,
-      'The server could not decode this platform\'s player signature, so stream details are unavailable. Please retry; if it persists the media engine needs attention.',
-      'PROVIDER_PLAYER_CHALLENGE',
-      true,
-      'Player signature solving failed — check that the configured JS runtime is reachable from the API process.',
-    ],
-    [
-      /no video formats found|no formats found|only images are available/i,
-      'This media has no downloadable streams available to the server right now.',
-      'PROVIDER_NO_FORMATS',
-      true,
-      'The extractor resolved no streams: usually player challenges, an outdated yt-dlp, or a datacenter IP being throttled.',
-    ],
-    [
-      /http error 429|too many requests|rate.?limited by youtube|rate.?limit/i,
-      'The platform is temporarily rate-limiting this server. Please retry in a few minutes.',
-      'PROVIDER_RATE_LIMITED',
-      true,
-      'Rate limited by the platform (HTTP 429). Back off and retry later.',
-    ],
-    [
-      /http error 403|forbidden/i,
-      'The platform refused this request from the server. Please retry shortly.',
-      'PROVIDER_FORBIDDEN',
-      true,
-      'HTTP 403: the platform rejected the request (expired player, IP reputation, or a stale extractor).',
-    ],
-    [
-      /this content isn't available, try again later|this content is not available, try again later/i,
-      'The platform is temporarily unable to serve this content to the server. Please retry later.',
-      'PROVIDER_RATE_LIMITED',
-      true,
-      'YouTube reported a temporary session rate limit for this content.',
-    ],
-    [
-      /age[- ]restricted|confirm your age/i,
-      'This content is age-restricted and cannot be processed without authentication.',
-      'PROVIDER_RESTRICTED',
-      false,
-    ],
-    [
-      /members[- ]only|join this channel|premium members?/i,
-      'This content is restricted to channel members.',
-      'PROVIDER_RESTRICTED',
-      false,
-    ],
-    [
-      /sign in to confirm you.?re not a bot|not a bot|private video|login required|sign in to confirm|use --cookies/i,
-      'This content is private or requires sign-in, which MediaDock does not bypass.',
-      'PROVIDER_PRIVATE',
-      false,
-      'The platform is asking for authenticated cookies or a bot check; MediaDock intentionally does not bypass either.',
-    ],
-    [
-      /available in your country|geo.?restrict|has not made this video available/i,
-      'This content is not available in the server\'s region.',
-      'PROVIDER_GEO_BLOCKED',
-      false,
-    ],
-    [
-      /video unavailable|does not exist|removed by the uploader|has been removed/i,
-      'This media is unavailable: it was removed or never existed.',
-      'PROVIDER_UNAVAILABLE',
-      false,
-    ],
-    [
-      /is a live stream|live event will begin/i,
-      'Live streams are not supported.',
-      'PROVIDER_LIVE_UNSUPPORTED',
-      false,
-    ],
-    [
-      /requested format is not available/i,
-      'The selected format is no longer offered for this media. Refresh and choose another format.',
-      'PROVIDER_FORMAT_UNAVAILABLE',
-      false,
-    ],
-    [/drm|protected by drm/i, 'This content is DRM-protected and cannot be processed.', 'PROVIDER_DRM', false],
-    [
-      /ffmpeg (?:is )?not (?:found|installed)|ffprobe (?:is )?not (?:found|installed)|ffmpeg-location/i,
-      'Media processing tools are unavailable on this server right now.',
-      'FFMPEG_UNAVAILABLE',
-      false,
-      'FFmpeg/FFprobe are missing or were rejected by the engine; check FFMPEG_PATH and the bundled binaries.',
-    ],
-    [
-      /unsupported url/i,
-      'That link is not supported by the media engine.',
-      'PROVIDER_UNSUPPORTED_URL',
-      false,
-    ],
-    [
-      /unable to download webpage|unable to download api page|failed to resolve|timed out|temporary failure in name resolution|connection reset|connection refused|network is unreachable|ssl/i,
-      'The platform could not be reached from the server. Please retry shortly.',
-      'PROVIDER_UNREACHABLE',
-      true,
-      'Network egress from the API process to the platform failed.',
-    ],
-    [
-      /no space left on device/i,
-      'The server ran out of temporary storage while accessing this media.',
-      'STORAGE_UNAVAILABLE',
-      false,
-    ],
-  ];
-  // yt-dlp writes warnings and then the terminal `ERROR:` line. Warnings must never outrank the
-  // actual failure (a "no JavaScript runtime" warning can accompany a private-video error), so the
-  // ERROR line is matched first and only then the full output.
-  const errorLine = text.split('\n').reverse().find((line) => /^\s*ERROR:/i.test(line)) ?? '';
-  let matched = null;
-  for (const scope of [errorLine, text]) {
-    if (!scope) continue;
-    for (const entry of table) {
-      if (entry[0].test(scope)) {
-        matched = entry;
-        break;
-      }
-    }
-    if (matched) break;
-  }
-  if (matched) {
-    const [, message, code, retryable, hint] = matched;
-    // "No video formats found" is a *symptom*. When the engine also reported that it has no
-    // JavaScript runtime, that warning is the cause and is what the operator must be told about
-    // (it is otherwise a single line nobody reads, or — until recently — was suppressed outright).
-    const jsRuntimeMissing = /no supported javascript runtime|javascript runtime could be found/i.test(text);
-    if (jsRuntimeMissing && ['PROVIDER_NO_FORMATS', 'PROVIDER_PLAYER_CHALLENGE', 'PROVIDER_FAILURE'].includes(code)) {
-      const [, jsMessage, jsCode, jsRetryable, jsHint] = JS_RUNTIME_FAILURE;
-      return { message: jsMessage, code: jsCode, retryable: jsRetryable, hint: jsHint, cause: code };
-    }
-    return { message, code, retryable, hint: hint ?? null };
-  }
+  const classification = classifyEngineFailure(stderr);
   return {
-    message: 'The media engine could not complete this request.',
-    code: 'PROVIDER_FAILURE',
-    retryable: true,
-    hint: 'Unrecognised engine failure — inspect the logged stderr tail.',
+    message: classification.message,
+    code: classification.category,
+    retryable: classification.retryable,
+    hint: classification.hint,
+    reason: classification.reason,
+    evidence: classification.evidence,
   };
 }
 
-/**
- * Normalizes the JavaScript runtime list into safe argv values.
- * Anything that is not a plain runtime name is discarded, so this can never become a flag
- * injection vector even if the value comes from an environment variable.
- *
- * @param {string|string[]|null|undefined} value
- * @returns {string[]}
- */
 export function normalizeJsRuntimes(value) {
   const list = Array.isArray(value) ? value : String(value ?? '').split(',');
   const seen = new Set();
@@ -683,6 +725,7 @@ export function buildEngineDiagnostics({
   durationMs,
   stderr = '',
   classification = null,
+  context = null,
 }) {
   const stderrTail = sanitizeEngineText(stderr);
   const findings = [];
@@ -696,17 +739,31 @@ export function buildEngineDiagnostics({
     findings.push('network-egress');
   }
 
+  // Everything an operator needs to decide *what to do* about a failed extraction, in one record:
+  // which request and which media, which executable, the exact argv, what the process did, how long
+  // it took, whether we chose to retry, and the normalized category + evidence behind it.
   return {
     engine: 'yt-dlp',
+    requestId: context?.requestId ?? null,
+    kind: context?.kind ?? null,
+    platform: context?.platform ?? process.platform,
+    contentId: context?.contentId ?? null,
+    attempt: context?.attempt ?? null,
+    maxAttempts: context?.maxAttempts ?? null,
     binaryPath,
-    platform: process.platform,
+    os: process.platform,
     jsRuntimes,
     args,
     exitCode: exitCode ?? null,
     signal: signal ?? null,
     timedOut: Boolean(timedOut),
     durationMs,
-    code: classification?.code ?? (timedOut ? 'YTDLP_TIMEOUT' : null),
+    category: classification?.category ?? classification?.code ?? (timedOut ? 'EXTRACTION_TIMEOUT' : null),
+    reason: classification?.reason ?? null,
+    httpStatus: classification?.evidence?.httpStatus ?? null,
+    retryAfterSec: classification?.evidence?.retryAfterSec ?? null,
+    engineSaid: classification?.evidence?.matched ?? null,
+    retryable: classification?.retryable ?? null,
     hint: classification?.hint ?? null,
     findings,
     stderrTail,

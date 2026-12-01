@@ -30,8 +30,24 @@ services:
         value: /var/tmp/mediadock
       - key: CORS_ORIGINS
         sync: false          # set to the static site origin, e.g. https://mediadock-web.onrender.com
+      # One extraction at a time: Render's free tier shares egress IPs, and parallel extractions are
+      # what turn a soft platform rate limit into a hard one (docs/DEPLOYMENT.md §9a).
       - key: JOB_CONCURRENCY
+        value: 1
+      # Reuse a successful inspection for the same media so inspect → create job → retry costs one
+      # platform request instead of three.
+      - key: INSPECT_CACHE_TTL_MS
+        value: 120000
+      - key: INSPECT_TIMEOUT_MS
+        value: 45000
+      - key: YTDLP_EXTRACTOR_RETRIES
+        value: 1
+      - key: YTDLP_MAX_ATTEMPTS
         value: 2
+      - key: YTDLP_RETRY_BASE_MS
+        value: 1500
+      - key: YTDLP_RETRY_MAX_MS
+        value: 15000
       - key: MAX_FILE_SIZE_BYTES
         value: 268435456     # 256 MB keeps free-tier disk and RAM in budget
       - key: STORAGE_MIN_FREE_BYTES

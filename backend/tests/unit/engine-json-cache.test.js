@@ -69,7 +69,7 @@ describe('EngineJsonCache', () => {
     assert.equal(calls, 0);
   });
 
-  it('does not share an in-flight dump with a different AbortSignal', async () => {
+  it('never starts a second platform call for a caller with its own AbortSignal', async () => {
     const cache = new EngineJsonCache();
     let calls = 0;
     const load = async () => {
@@ -77,9 +77,41 @@ describe('EngineJsonCache', () => {
       await tick(10);
       return { ok: true };
     };
+    // Caller A has a signal, caller B does not. B must not race A into a second engine dump: it
+    // waits for A's flight and reuses the result — while still being able to cancel its own wait.
     const controller = new AbortController();
-    await Promise.all([cache.get('k', load, { signal: controller.signal }), cache.get('k', load)]);
-    assert.equal(calls, 2, 'one client aborting must never cancel another client\'s lookup');
+    const [first, second] = await Promise.all([
+      cache.get('k', load, { signal: controller.signal }),
+      cache.get('k', load),
+    ]);
+    assert.equal(calls, 1, 'two concurrent callers, one platform call');
+    assert.deepEqual(first, second);
+  });
+
+  it('lets a waiting caller cancel its own wait without cancelling the leader', async () => {
+    const cache = new EngineJsonCache();
+    let calls = 0;
+    let releaseLeader;
+    const leaderGate = new Promise((resolve) => {
+      releaseLeader = resolve;
+    });
+    const leader = cache.get('k', async () => {
+      calls += 1;
+      await leaderGate;
+      return { ok: true };
+    });
+
+    const controller = new AbortController();
+    const waiter = cache.get('k', async () => {
+      calls += 1;
+      return { ok: 'second' };
+    }, { signal: controller.signal });
+    controller.abort(Object.assign(new Error('client went away'), { name: 'AbortError' }));
+    await assert.rejects(() => waiter, /client went away/);
+
+    releaseLeader();
+    assert.deepEqual(await leader, { ok: true });
+    assert.equal(calls, 1, 'the aborting waiter never caused a second dump');
   });
 
   it('bounds its memory and can be cleared', async () => {

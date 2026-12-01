@@ -111,8 +111,15 @@ export class UnsupportedUrlError extends AppError {
 }
 
 export class ProviderError extends AppError {
-  constructor(message, { code = 'PROVIDER_ERROR', details, cause, retryable = true } = {}) {
-    super(message, { code, status: 502, details, cause, expose: true, retryable });
+  /**
+   * @param {string} message
+   * @param {{ code?: string, status?: number, details?: unknown, cause?: unknown, retryable?: boolean }} [options]
+   *
+   * `status` is overridable because "the platform throttled us" is a 503-with-Retry-After, not a
+   * generic 502 — the distinction is what tells a client to back off instead of retrying blindly.
+   */
+  constructor(message, { code = 'PROVIDER_ERROR', status = 502, details, cause, retryable = true } = {}) {
+    super(message, { code, status, details, cause, expose: true, retryable });
   }
 }
 

@@ -83,7 +83,7 @@ describe('YtDlpService', () => {
       () => service().dumpJson('https://www.youtube.com/watch?v=aqz-KE-bpKQ&case=private'),
       (error) => {
         assert.ok(error instanceof ProviderError);
-        assert.equal(error.code, 'PROVIDER_PRIVATE');
+        assert.equal(error.code, 'VIDEO_UNAVAILABLE');
         assert.equal(error.retryable, false);
         assert.match(error.message, /private/i);
         return true;
@@ -94,14 +94,14 @@ describe('YtDlpService', () => {
   it('classifies members-only content', async () => {
     await assert.rejects(
       () => service().dumpJson('https://www.youtube.com/watch?v=aqz-KE-bpKQ&case=members'),
-      (error) => error.code === 'PROVIDER_RESTRICTED',
+      (error) => error.code === 'VIDEO_UNAVAILABLE',
     );
   });
 
   it('rejects malformed engine output', async () => {
     await assert.rejects(
       () => service().dumpJson('https://www.youtube.com/watch?v=aqz-KE-bpKQ&case=malformed'),
-      (error) => error.code === 'PROVIDER_MALFORMED_RESPONSE',
+      (error) => error.code === 'PROCESS_FAILED',
     );
   });
 
@@ -127,7 +127,7 @@ describe('YtDlpService', () => {
     await fs.promises.mkdir(dir, { recursive: true });
     await assert.rejects(
       () => service().download({ url: 'https://www.youtube.com/watch?v=aqz-KE-bpKQ&case=format-gone', selector: '137', workDir: dir }),
-      (error) => error.code === 'PROVIDER_FORMAT_UNAVAILABLE',
+      (error) => error.code === 'UNSUPPORTED_CONTENT',
     );
   });
 
@@ -204,7 +204,7 @@ describe('YtDlpService', () => {
       () => service({ logger }).dumpJson('https://www.youtube.com/watch?v=jslessvid01'),
       (error) => {
         assert.ok(error instanceof ProviderError);
-        assert.equal(error.code, 'PROVIDER_JS_RUNTIME');
+        assert.equal(error.code, 'PLAYER_CHALLENGE_FAILED');
         assert.equal(error.retryable, false);
         // Nothing internal may reach an HTTP client: only a stable exit code is exposed.
         assert.equal(error.details.stderr, undefined);
@@ -222,16 +222,16 @@ describe('YtDlpService', () => {
         return true;
       },
     );
-    const logged = logger.records.find((record) => record.level === 'warn' && /exited non-zero/.test(record.msg));
+    const logged = logger.records.find((record) => record.level === 'warn' && /engine process failed/.test(record.msg));
     assert.ok(logged, 'the failure must be logged at warn level, where production actually records it');
-    assert.equal(logged.code, 'PROVIDER_JS_RUNTIME');
+    assert.equal(logged.category, 'PLAYER_CHALLENGE_FAILED');
     assert.ok(logged.stderrTail.length > 0);
   });
 
   it('reports empty format lists from the engine as a classified failure', async () => {
     await assert.rejects(
       () => service().dumpJson('https://www.youtube.com/watch?v=noformats01'),
-      (error) => error.code === 'PROVIDER_NO_FORMATS' && error.diagnostics.findings.includes('no-formats'),
+      (error) => error.code === 'EMPTY_FORMATS' && error.diagnostics.findings.includes('no-formats'),
     );
   });
 
@@ -277,49 +277,78 @@ describe('YtDlpService', () => {
 });
 
 describe('summarizeYtDlpError', () => {
+  // [stderr, category, retryable, reason]
   const cases = [
-    ['ERROR: Private video', 'PROVIDER_PRIVATE', false],
-    ['ERROR: This video is only available to Music Premium members', 'PROVIDER_RESTRICTED', false],
-    ['ERROR: Sign in to confirm your age', 'PROVIDER_RESTRICTED', false],
-    ['ERROR: The uploader has not made this video available in your country', 'PROVIDER_GEO_BLOCKED', false],
-    ['ERROR: Video unavailable', 'PROVIDER_UNAVAILABLE', false],
-    ['ERROR: This live event will begin in 2 hours', 'PROVIDER_LIVE_UNSUPPORTED', false],
-    ['ERROR: Requested format is not available', 'PROVIDER_FORMAT_UNAVAILABLE', false],
-    ['ERROR: unprotected stream protected by drm', 'PROVIDER_DRM', false],
-    ['ERROR: Unable to download webpage: timed out', 'PROVIDER_UNREACHABLE', true],
-    ['something unexpected', 'PROVIDER_FAILURE', true],
+    ['ERROR: Private video', 'VIDEO_UNAVAILABLE', false, 'private'],
+    ['ERROR: This video is only available to Music Premium members', 'VIDEO_UNAVAILABLE', false, 'member-only'],
+    ['ERROR: Sign in to confirm your age', 'VIDEO_UNAVAILABLE', false, 'age-restricted'],
+    ['ERROR: The uploader has not made this video available in your country', 'VIDEO_UNAVAILABLE', false, 'geo-blocked'],
+    ['ERROR: Video unavailable', 'VIDEO_UNAVAILABLE', false, 'removed'],
+    ['ERROR: This live event will begin in 2 hours', 'UNSUPPORTED_CONTENT', false, 'live'],
+    ['ERROR: Requested format is not available', 'UNSUPPORTED_CONTENT', false, 'format-unavailable'],
+    ['ERROR: unprotected stream protected by drm', 'UNSUPPORTED_CONTENT', false, 'drm'],
+    ['ERROR: Unable to download webpage: timed out', 'NETWORK_ERROR', true, 'network'],
+    ['something unexpected', 'EXTRACTION_FAILED', false, 'unclassified'],
     // Production strings observed from yt-dlp 2026.x on datacenter IPs. These used to fall through
     // to the opaque "The media engine could not complete this request." message.
-    ['ERROR: [youtube] abc: No video formats found!', 'PROVIDER_NO_FORMATS', true],
-    ['ERROR: [youtube] abc: No supported JavaScript runtime could be found. Only deno is enabled by default', 'PROVIDER_JS_RUNTIME', false],
+    ['ERROR: [youtube] abc: No video formats found!', 'EMPTY_FORMATS', false, 'no-formats'],
+    [
+      'ERROR: [youtube] abc: No supported JavaScript runtime could be found. Only deno is enabled by default',
+      'PLAYER_CHALLENGE_FAILED',
+      false,
+      'js-runtime',
+    ],
+    // A "no formats" symptom with a runtime warning as the cause must report the cause.
     [
       'WARNING: [youtube] No supported JavaScript runtime could be found. Only deno is enabled by default\nERROR: [youtube] abc: No video formats found!',
-      'PROVIDER_JS_RUNTIME',
+      'PLAYER_CHALLENGE_FAILED',
       false,
+      'js-runtime',
     ],
-    ['ERROR: [youtube] abc: n challenge solving failed: Some formats may be missing.', 'PROVIDER_PLAYER_CHALLENGE', true],
-    ['ERROR: [youtube] abc: Unable to download API page: HTTP Error 429: Too Many Requests', 'PROVIDER_RATE_LIMITED', true],
-    ["ERROR: [youtube] abc: This content isn't available, try again later.", 'PROVIDER_RATE_LIMITED', true],
-    ['ERROR: [youtube] abc: Unable to download API page: HTTP Error 403: Forbidden', 'PROVIDER_FORBIDDEN', true],
-    ['ERROR: [youtube] abc: Sign in to confirm you\'re not a bot. Use --cookies-from-browser', 'PROVIDER_PRIVATE', false],
-    ['ERROR: Unsupported URL: https://example.com/x', 'PROVIDER_UNSUPPORTED_URL', false],
-    ['ERROR: [youtube] abc: The uploader has not made this video available', 'PROVIDER_GEO_BLOCKED', false],
-    ['ERROR: ffmpeg not found. Please install or provide the path using --ffmpeg-location', 'FFMPEG_UNAVAILABLE', false],
-    ['ERROR: unable to write data: No space left on device', 'STORAGE_UNAVAILABLE', false],
+    // A failed player challenge is deterministic within a request: retrying it would just double
+    // the pressure on the platform, so it is deliberately not auto-retried.
+    ['ERROR: [youtube] abc: n challenge solving failed: Some formats may be missing.', 'PLAYER_CHALLENGE_FAILED', false, 'player-challenge'],
+    ['ERROR: [youtube] abc: Unable to download API page: HTTP Error 429: Too Many Requests', 'RATE_LIMITED', true, 'http-429'],
+    ["ERROR: [youtube] abc: This content isn't available, try again later.", 'RATE_LIMITED', true, 'session-throttled'],
+    ['ERROR: [youtube] abc: Unable to download API page: HTTP Error 403: Forbidden', 'EXTRACTION_FAILED', false, 'http-403'],
+    [
+      "ERROR: [youtube] abc: Sign in to confirm you're not a bot. Use --cookies-from-browser",
+      'PLAYER_CHALLENGE_FAILED',
+      false,
+      'bot-check',
+    ],
+    ['ERROR: Unsupported URL: https://example.com/x', 'UNSUPPORTED_CONTENT', false, 'unsupported-url'],
+    ['ERROR: [youtube] abc: The uploader has not made this video available', 'VIDEO_UNAVAILABLE', false, 'geo-blocked'],
+    ['ERROR: ffmpeg not found. Please install or provide the path using --ffmpeg-location', 'FFMPEG_UNAVAILABLE', false, 'ffmpeg-missing'],
+    ['ERROR: unable to write data: No space left on device', 'STORAGE_UNAVAILABLE', false, 'disk-full'],
   ];
 
-  for (const [stderr, code, retryable] of cases) {
+  for (const [stderr, code, retryable, reason] of cases) {
     it(`maps "${stderr.slice(0, 40)}…" to ${code}`, () => {
       const result = summarizeYtDlpError(stderr);
       assert.equal(result.code, code);
       assert.equal(result.retryable, retryable);
+      assert.equal(result.reason, reason);
       assert.ok(result.message.length > 0);
     });
   }
 
+  it('reports the HTTP status and Retry-After it actually saw as evidence', () => {
+    const result = summarizeYtDlpError('ERROR: unable to download video data: HTTP Error 429: Too Many Requests (retry-after: 120)');
+    assert.equal(result.code, 'RATE_LIMITED');
+    assert.equal(result.evidence.httpStatus, 429);
+    assert.equal(result.evidence.retryAfterSec, 120);
+  });
+
+  it('does not claim RATE_LIMITED for an unrelated failure that merely mentions "limit"', () => {
+    // e.g. "--max-filesize ... limit" appears in ordinary ffmpeg/format errors.
+    const result = summarizeYtDlpError('ERROR: file is larger than max-filesize limit of 512M');
+    assert.notEqual(result.code, 'RATE_LIMITED');
+  });
+
   it('handles empty stderr', () => {
-    assert.equal(summarizeYtDlpError('').code, 'PROVIDER_FAILURE');
-    assert.equal(summarizeYtDlpError(undefined).code, 'PROVIDER_FAILURE');
+    assert.equal(summarizeYtDlpError('').code, 'EXTRACTION_FAILED');
+    assert.equal(summarizeYtDlpError(undefined).code, 'EXTRACTION_FAILED');
   });
 });
 
@@ -430,9 +459,160 @@ describe('engine diagnostics', () => {
     assert.equal(diagnostics.exitCode, 1);
     assert.equal(diagnostics.timedOut, false);
     assert.equal(diagnostics.durationMs, 17_100);
-    assert.equal(diagnostics.code, 'PROVIDER_NO_FORMATS');
+    assert.equal(diagnostics.category, 'EMPTY_FORMATS');
     assert.ok(diagnostics.hint.length > 0);
     assert.deepEqual(diagnostics.findings, ['no-formats']);
     assert.equal(diagnostics.platform, process.platform);
+  });
+});
+
+describe('retry policy applied to the real engine wrapper', () => {
+  /** A fresh state dir per test: the fake engine counts its own invocations there. */
+  async function withStateDir(run) {
+    const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'mediadock-retry-'));
+    const previous = process.env.FAKE_YTDLP_STATE_DIR;
+    process.env.FAKE_YTDLP_STATE_DIR = dir;
+    try {
+      return await run(dir);
+    } finally {
+      if (previous === undefined) delete process.env.FAKE_YTDLP_STATE_DIR;
+      else process.env.FAKE_YTDLP_STATE_DIR = previous;
+      await fs.promises.rm(dir, { recursive: true, force: true });
+    }
+  }
+
+  const invocations = (dir) => {
+    const file = path.join(dir, 'runs.log');
+    return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).length : 0;
+  };
+
+  // Fast timings: the policy, not the wall clock, is what these tests assert.
+  const engine = (overrides = {}) => new YtDlpService({
+    binaryPath: FAKE,
+    enabled: true,
+    logger: overrides.logger ?? silentLogger,
+    timeoutMs: overrides.timeoutMs ?? 20_000,
+    retry: { maxAttempts: 2, baseMs: 1, maxMs: 20, ...(overrides.retry ?? {}) },
+    ...(overrides.extractorRetries === undefined ? {} : { extractorRetries: overrides.extractorRetries }),
+  });
+
+  it('retries one transient 429 and succeeds, recording every attempt', async () => {
+    await withStateDir(async (dir) => {
+      const logger = captureLogger();
+      const json = await engine({ logger }).dumpJson('https://www.youtube.com/watch?v=rl429once01', {
+        context: { requestId: 'req-retry-1', platform: 'youtube', contentId: 'rl429once01' },
+      });
+
+      assert.equal(json.title, 'Fake fixture video', 'the retry produced a real payload');
+      assert.equal(invocations(dir), 2, 'exactly one retry, not a retry storm');
+
+      const failures = logger.records.filter((record) => record.msg === 'engine attempt failed');
+      assert.equal(failures.length, 1);
+      assert.equal(failures[0].category, 'RATE_LIMITED');
+      assert.equal(failures[0].httpStatus, 429);
+      assert.equal(failures[0].willRetry, true);
+      assert.equal(failures[0].attempt, 1);
+      assert.equal(failures[0].requestId, 'req-retry-1');
+      assert.equal(failures[0].platform, 'youtube');
+      assert.equal(failures[0].contentId, 'rl429once01');
+
+      const recovered = logger.records.find((record) => record.msg === 'media engine recovered on retry');
+      assert.ok(recovered, 'a recovery must be visible in the log, not silent');
+      assert.equal(recovered.attempt, 2);
+    });
+  });
+
+  it('stops after the configured attempts on a persistent 429 and keeps the evidence', async () => {
+    await withStateDir(async (dir) => {
+      const logger = captureLogger();
+      const started = Date.now();
+      await assert.rejects(
+        () => engine({ logger, retry: { maxAttempts: 2 } }).dumpJson('https://www.youtube.com/watch?v=rl429alwys1'),
+        (error) => {
+          assert.equal(error.code, 'RATE_LIMITED');
+          assert.equal(error.retryable, true);
+          assert.equal(error.httpStatus, 429);
+          assert.equal(error.diagnostics.attempt, 2);
+          assert.equal(error.diagnostics.maxAttempts, 2);
+          assert.equal(error.diagnostics.category, 'RATE_LIMITED');
+          assert.ok(error.diagnostics.durationMs >= 0);
+          return true;
+        },
+      );
+      assert.equal(invocations(dir), 2, 'bounded attempts: two engine calls, not more');
+      assert.ok(Date.now() - started < 5_000, 'backoff stays small and bounded');
+
+      const failures = logger.records.filter((record) => record.msg === 'engine attempt failed');
+      assert.deepEqual(failures.map((record) => record.willRetry), [true, false]);
+      assert.equal(failures[1].retryReason, 'attempts-exhausted');
+    });
+  });
+
+  it('never retries a permanent failure (private video)', async () => {
+    await withStateDir(async (dir) => {
+      await assert.rejects(
+        () => engine().dumpJson('https://www.youtube.com/watch?v=privatevid1&case=private'),
+        (error) => error.code === 'VIDEO_UNAVAILABLE' && error.retryable === false,
+      );
+      assert.equal(invocations(dir), 1, 'a private video will still be private a second later');
+    });
+  });
+
+  it('refuses to retry when the platform asks for a longer wait than the policy allows', async () => {
+    await withStateDir(async (dir) => {
+      const logger = captureLogger();
+      await assert.rejects(
+        () => engine({ logger }).dumpJson('https://www.youtube.com/watch?v=rl429wait01'),
+        (error) => {
+          assert.equal(error.code, 'RATE_LIMITED');
+          assert.equal(error.retryAfterSec, 120, 'Retry-After is parsed out of stderr');
+          return true;
+        },
+      );
+      assert.equal(invocations(dir), 1, 'retrying 120 s early would deepen the limit');
+      const failure = logger.records.find((record) => record.msg === 'engine attempt failed');
+      assert.equal(failure.retryAfterSec, 120);
+      assert.equal(failure.retryReason, 'retry-after-exceeds-max');
+    });
+  });
+
+  it('retries a dropped connection but not a timeout', async () => {
+    await withStateDir(async (dir) => {
+      const json = await engine().dumpJson('https://www.youtube.com/watch?v=netonce0001');
+      assert.equal(json.title, 'Fake fixture video');
+      assert.equal(invocations(dir), 2, 'network errors are transient by definition');
+    });
+  });
+
+  it('does not retry an extraction timeout, which is governed by the caller budget', async () => {
+    await withStateDir(async (dir) => {
+      await assert.rejects(
+        () => engine().dumpJson('https://www.youtube.com/watch?v=slowdump001', { timeoutMs: 250 }),
+        (error) => error.code === 'EXTRACTION_TIMEOUT',
+      );
+      assert.equal(invocations(dir), 1, 'a timed-out attempt consumed the budget already');
+    });
+  });
+
+  it('attaches the ambient request id to failures raised outside the request object', async () => {
+    const { runWithRequestContext } = await import('../../src/utils/request-store.js');
+    const logger = captureLogger();
+    await withStateDir(async () => {
+      await assert.rejects(() => runWithRequestContext({ requestId: 'req-ambient-42' }, () => (
+        engine({ logger }).dumpJson('https://www.youtube.com/watch?v=privatevid1&case=private')
+      )), (error) => {
+        assert.equal(error.diagnostics.requestId, 'req-ambient-42');
+        return true;
+      });
+    });
+    const failure = logger.records.find((record) => record.msg === 'engine attempt failed');
+    assert.equal(failure.requestId, 'req-ambient-42', 'the log line and the diagnostics agree');
+  });
+
+  it('caps yt-dlp\'s own extractor retries so one call cannot consume the whole budget', async () => {
+    const json = await engine({ extractorRetries: 1 }).dumpJson('https://www.youtube.com/watch?v=argvecho001');
+    const index = json.argv.indexOf('--extractor-retries');
+    assert.notEqual(index, -1, 'the flag must be present and explicit');
+    assert.equal(json.argv[index + 1], '1');
   });
 });
