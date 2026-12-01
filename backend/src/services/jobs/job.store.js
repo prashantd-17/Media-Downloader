@@ -18,15 +18,15 @@ export const JOB_STATUSES = Object.freeze([
 export const TERMINAL_STATUSES = Object.freeze(['completed', 'failed', 'cancelled']);
 
 export const STATUS_LABELS = Object.freeze({
-  queued: 'Queued',
-  validating: 'Validating request',
-  inspecting: 'Inspecting media',
-  downloading: 'Downloading from source',
-  processing: 'Processing with FFmpeg',
-  merging: 'Muxing video and audio',
-  verifying: 'Verifying output',
+  queued: 'Waiting to start',
+  validating: 'Checking the link',
+  inspecting: 'Reading media details',
+  downloading: 'Downloading',
+  processing: 'Preparing the file',
+  merging: 'Combining picture and sound',
+  verifying: 'Checking the finished file',
   completed: 'Ready',
-  failed: 'Failed',
+  failed: 'Something went wrong',
   cancelled: 'Cancelled',
 });
 

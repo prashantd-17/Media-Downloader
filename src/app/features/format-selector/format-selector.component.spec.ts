@@ -49,7 +49,7 @@ describe('FormatSelectorComponent', () => {
     });
     const blocked = element.querySelector('[data-format-id="yt:blocked"]') as HTMLButtonElement;
     expect(blocked.disabled).toBe(true);
-    expect(blocked.textContent).toContain('unavailable');
+    expect(blocked.textContent).toContain('Not available on this server');
   });
 
   it('ignores clicks on a blocked format', () => {
@@ -98,7 +98,7 @@ describe('FormatSelectorComponent', () => {
     (element.querySelector('[data-testid="prepare-button"]') as HTMLButtonElement).click();
 
     expect(prepared).toHaveLength(1);
-    expect(prepared[0].id).toBe('yt:137+bestaudio');
+    expect(prepared[0].id).toBe('yt:137+140');
   });
 
   it('blocks preparation with an explanation when the platform cannot download', () => {
@@ -114,7 +114,7 @@ describe('FormatSelectorComponent', () => {
     const button = element.querySelector('[data-testid="prepare-button"]') as HTMLButtonElement;
     expect(button.disabled).toBe(true);
     expect(element.querySelector('[data-testid="prepare-blocked"]')?.textContent).toContain(
-      'processing is not enabled on this deployment',
+      'Downloads from YouTube are switched off on this server',
     );
 
     button.click();
@@ -127,13 +127,13 @@ describe('FormatSelectorComponent', () => {
     fixture.detectChanges();
 
     expect(fixture.nativeElement.querySelector('[data-testid="formats-empty"]')?.textContent).toContain(
-      'No audio formats were reported',
+      'no audio option we can produce',
     );
   });
 
   it('shows notes for the selected format only', () => {
     const element = render();
-    expect(element.querySelector('.row__notes')?.textContent).toContain('muxed server-side');
+    expect(element.querySelector('[data-testid="format-technical"]')?.textContent).toContain('never re-encoded');
   });
 
   it('shows a starting state and blocks double submission while preparing', () => {
@@ -147,13 +147,14 @@ describe('FormatSelectorComponent', () => {
     const element = render({
       formats: [mediaFormat({ id: 'yt:silent', hasAudio: false, requiresMux: false, audioCodec: null })],
     });
-    expect(element.textContent).toContain('no audio');
+    expect(element.textContent).toContain('Video only');
+    expect(element.textContent).toContain('No sound');
   });
 
   it('marks audio-only rows with an audio badge', () => {
     render();
     (fixture.nativeElement.querySelector('[data-testid="tab-audio"]') as HTMLButtonElement).click();
     fixture.detectChanges();
-    expect(fixture.nativeElement.querySelector('.row')?.textContent).toContain('audio only');
+    expect(fixture.nativeElement.querySelector('.row')?.textContent).toContain('Audio only');
   });
 });

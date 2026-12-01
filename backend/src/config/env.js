@@ -86,6 +86,8 @@ const envSchema = z.object({
   FFMPEG_THREADS: int(1, 32, 2),
   YTDLP_PATH: z.string().default('yt-dlp'),
   ENABLE_YTDLP: booleanish.default(false),
+  // Audio deliverables the catalogue may offer (filtered again by the encoders FFmpeg has).
+  AUDIO_OUTPUT_FORMATS: z.string().default('m4a,mp3'),
 
   // Providers
   YOUTUBE_API_KEY: z.string().optional(),
@@ -104,10 +106,15 @@ function withDerivedDefaults(raw) {
     ? path.resolve(raw.FIXTURE_DIR)
     : path.join(BACKEND_ROOT, 'tests', 'fixtures');
   const trustProxy = Number(raw.TRUST_PROXY);
+  const audioOutputs = String(raw.AUDIO_OUTPUT_FORMATS ?? '')
+    .split(',')
+    .map((value) => value.trim().toLowerCase())
+    .filter((value) => ['m4a', 'mp3'].includes(value));
   return {
     ...raw,
     TEMP_DIR: tempDir,
     FIXTURE_DIR: fixtureDir,
+    AUDIO_OUTPUT_FORMATS: audioOutputs.length > 0 ? [...new Set(audioOutputs)] : ['m4a'],
     TRUST_PROXY: Number.isFinite(trustProxy) ? trustProxy : 1,
   };
 }
@@ -175,6 +182,7 @@ export function describeConfig(config) {
     ytdlpEnabled: config.ENABLE_YTDLP,
     youtubeApiKey: config.YOUTUBE_API_KEY ? 'configured' : 'absent',
     instagramToken: config.INSTAGRAM_OEMBED_TOKEN ? 'configured' : 'absent',
+    audioOutputs: config.AUDIO_OUTPUT_FORMATS,
     fixtureProvider: config.ENABLE_FIXTURE_PROVIDER,
     allowPrivateDestinations: config.ALLOW_PRIVATE_DESTINATIONS,
     corsOrigins: config.CORS_ORIGINS,

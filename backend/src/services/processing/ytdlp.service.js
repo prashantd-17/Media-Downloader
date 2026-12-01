@@ -178,6 +178,53 @@ export class YtDlpService {
   }
 
   /**
+   * Downloads exactly one stream into `workDir` under `baseName`, returning the real file path.
+   *
+   * MediaDock merges streams itself (see `media-plan`) instead of letting yt-dlp do it, because the
+   * merge is where codec/container compatibility is decided: yt-dlp will happily put Opus into MP4
+   * or silently fall back to MKV, which is how the original pipeline produced unplayable files.
+   *
+   * @param {{ url: string, selector: string, workDir: string, baseName: string,
+   *           onProgress?: (p: {percent: number|null, bytes: number|null}) => void,
+   *           signal?: AbortSignal, timeoutMs?: number }} options
+   */
+  async downloadStream({ url, selector, workDir, baseName, onProgress, signal, timeoutMs }) {
+    const status = await this.status();
+    if (!status.available) {
+      throw new MediaUnavailableError(
+        'Downloading is not available on this server because the media engine is disabled or missing.',
+        { reason: status.reason },
+      );
+    }
+    const args = [
+      ...this.#baseArgs(),
+      '-f', selector,
+      '--newline',
+      '--progress',
+      '--progress-template', `download:${PROGRESS_PREFIX} %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.total_bytes_estimate)s`,
+      '--no-part',
+      '--no-continue',
+      '-o', path.join(workDir, `${baseName}.%(ext)s`),
+      url,
+    ];
+
+    await this.#run(args, {
+      timeoutMs: timeoutMs ?? 10 * 60 * 1000,
+      signal,
+      cwd: workDir,
+      onStdoutLine: (line) => {
+        if (!onProgress || !line.includes(PROGRESS_PREFIX)) return;
+        const [, downloaded, total, estimate] = line.split(/\s+/);
+        const bytes = Number(downloaded) || null;
+        const totalBytes = Number(total) || Number(estimate) || null;
+        onProgress({ bytes, percent: bytes && totalBytes ? (bytes / totalBytes) * 100 : null });
+      },
+    });
+
+    return findProducedFile(workDir, baseName);
+  }
+
+  /**
    * Downloads a specific format into `workDir`, returning the produced file path.
    * Progress is only ever reported from real bytes yt-dlp has written.
    *
@@ -222,14 +269,14 @@ export class YtDlpService {
       },
     });
 
-    return findProducedFile(workDir);
+    return findProducedFile(workDir, 'source');
   }
 }
 
-function findProducedFile(workDir) {
+function findProducedFile(workDir, baseName) {
   const entries = fs.readdirSync(workDir, { withFileTypes: true });
   const files = entries
-    .filter((entry) => entry.isFile() && entry.name.startsWith('source.') && !entry.name.endsWith('.part'))
+    .filter((entry) => entry.isFile() && entry.name.startsWith(`${baseName}.`) && !entry.name.endsWith('.part'))
     .map((entry) => path.join(workDir, entry.name));
   if (files.length === 0) {
     throw new ProviderError('The media engine reported success but produced no file.', {

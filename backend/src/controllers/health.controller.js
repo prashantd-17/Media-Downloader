@@ -1,4 +1,5 @@
 import { sendSuccess } from '../utils/api-response.js';
+import { buildCapabilityReport } from '../services/media/capabilities.service.js';
 
 /**
  * Health & capability report.
@@ -27,6 +28,17 @@ export function createHealthController({ config, ffmpeg, files, worker, registry
     if (!storageReady) status = 'down';
     else if (!mediaReady || !workerStatus.healthy) status = 'degraded';
 
+    // The capability report is what the UI and operators read: it distinguishes "the binary exists"
+    // from "a download will succeed", which a bare tool check cannot.
+    const capabilities = buildCapabilityReport({
+      config,
+      media,
+      engine: { enabled: config.ENABLE_YTDLP === true, ...engine },
+      providers,
+      storage,
+      worker: workerStatus,
+    });
+
     return {
       status,
       service: 'mediadock-api',
@@ -53,6 +65,8 @@ export function createHealthController({ config, ffmpeg, files, worker, registry
         },
       },
       providers,
+      capabilities,
+      downloadAvailable: capabilities.downloadAvailable,
       limits: {
         maxFileSizeBytes: config.MAX_FILE_SIZE_BYTES,
         maxJobDurationMs: config.MAX_JOB_DURATION_MS,

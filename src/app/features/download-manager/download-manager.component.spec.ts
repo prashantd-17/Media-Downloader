@@ -59,14 +59,15 @@ describe('DownloadManagerComponent', () => {
     expect(element.textContent).toContain('11.7 KB received');
   });
 
-  it('renders a stage track that includes muxing only for muxed formats', () => {
+  it('renders a stage track that combines picture and sound only for muxed formats', () => {
     jobs.pushJob(jobFixture({ format: { ...jobFixture().format!, kind: 'video+audio' } }));
     let element = detect();
-    expect(element.textContent).toContain('Muxing');
+    // Plain language in the UI: no "mux", no tool names.
+    expect(element.textContent).toContain('Combining picture and sound');
 
     jobs.pushJob(jobFixture({ format: { ...jobFixture().format!, kind: 'audio' } }));
     element = detect();
-    expect(element.textContent).not.toContain('Muxing');
+    expect(element.textContent).not.toContain('Combining picture and sound');
   });
 
   it('offers cancellation while the job can be cancelled', () => {

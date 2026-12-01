@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   audioAvailabilityLabel,
   describeFormat,
+  formatBadges,
+  formatTechnicalDetails,
+  formatTitle,
   formatBytes,
   formatDateTime,
   formatDuration,
@@ -106,9 +109,58 @@ describe('describeFormat', () => {
 describe('audioAvailabilityLabel', () => {
   it('distinguishes audio-only, silent and muxed formats', () => {
     expect(audioAvailabilityLabel(audioFormat())).toBe('Audio only');
-    expect(audioAvailabilityLabel(mediaFormat({ hasAudio: false, requiresMux: false }))).toBe('No audio');
-    expect(audioAvailabilityLabel(mediaFormat({ requiresMux: true }))).toBe('Audio muxed on server');
-    expect(audioAvailabilityLabel(mediaFormat({ requiresMux: false }))).toBe('Audio included');
+    expect(audioAvailabilityLabel(mediaFormat({ hasAudio: false, requiresMux: false }))).toBe('Video only');
+    expect(audioAvailabilityLabel(mediaFormat({ requiresMux: true }))).toBe('Sound combined on the server');
+    expect(audioAvailabilityLabel(mediaFormat({ requiresMux: false }))).toBe('Video + sound');
+  });
+});
+
+describe('formatTitle', () => {
+  it('reads as plain language: quality · file type · contents', () => {
+    expect(formatTitle(mediaFormat())).toBe('1080p · MP4 · Video + sound');
+    expect(formatTitle(mediaFormat({ hasAudio: false, requiresMux: false, kind: 'video' }))).toBe('1080p · MP4 · Video only');
+    expect(formatTitle(audioFormat())).toBe('128 kbps · M4A · Audio only'.replace(' · Audio only', ''));
+  });
+
+  it('never mentions codecs or tools in the headline', () => {
+    const title = formatTitle(mediaFormat({ videoCodec: 'avc1.640028', audioCodec: 'mp4a.40.2' }));
+    expect(title).not.toMatch(/avc1|mp4a|h264|aac/i);
+  });
+});
+
+describe('formatBadges', () => {
+  it('says plainly when sound is prepared for the chosen format', () => {
+    const badges = formatBadges(mediaFormat({ audioCodec: 'opus', audioTranscode: true, audioTarget: 'aac' }));
+    expect(badges.map((badge) => badge.label)).toContain('Sound prepared for this format');
+  });
+
+  it('marks combined output and estimates without jargon', () => {
+    const labels = formatBadges(mediaFormat({ requiresMux: true, fileSizeIsEstimate: true })).map((badge) => badge.label);
+    expect(labels).toContain('Picture and sound combined when ready');
+    expect(labels).toContain('Approximate size');
+    expect(labels.join(' ')).not.toMatch(/mux|ffmpeg|codec/i);
+  });
+
+  it('never offers a format the server marked unavailable', () => {
+    const badges = formatBadges(mediaFormat({ downloadable: false }));
+    expect(badges[0]).toEqual({ label: 'Not available on this server', tone: 'warning' });
+    expect(badges.some((badge) => badge.label === 'Ready to prepare')).toBe(false);
+  });
+});
+
+describe('formatTechnicalDetails', () => {
+  it('keeps the technical facts available but separate', () => {
+    const rows = formatTechnicalDetails(mediaFormat({ sourceContainer: 'webm', audioTranscode: true, audioTarget: 'aac' }));
+    const labels = rows.map((row) => row.label);
+    expect(labels).toContain('File type');
+    expect(labels).toContain('Original file type');
+    expect(labels).toContain('Audio prepared as');
+    expect(rows.find((row) => row.label === 'File type')?.value).toBe('MP4');
+  });
+
+  it('states a missing track instead of omitting it', () => {
+    const rows = formatTechnicalDetails(mediaFormat({ audioCodec: null, hasAudio: false }));
+    expect(rows.find((row) => row.label === 'Audio track')?.value).toBe('None');
   });
 });
 

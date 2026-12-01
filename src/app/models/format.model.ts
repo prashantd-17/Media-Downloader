@@ -13,8 +13,13 @@ export interface FormatResolution {
 export interface MediaFormat {
   id: string;
   kind: FormatKind;
+  /** The container the finished file will have (decided by the server from the real codecs). */
   container: string;
+  /** Container the source stream actually arrives in, when it differs from `container`. */
+  sourceContainer?: string | null;
+  extension?: string | null;
   label: string;
+  qualityLabel?: string | null;
   resolution: FormatResolution;
   videoCodec: string | null;
   audioCodec: string | null;
@@ -23,8 +28,12 @@ export interface MediaFormat {
   fileSizeBytes: number | null;
   fileSizeIsEstimate: boolean;
   hasAudio: boolean;
+  videoOnly?: boolean;
   downloadable: boolean;
   requiresMux: boolean;
+  /** True when the server must re-encode the audio to fit the container (e.g. Opus → AAC for MP4). */
+  audioTranscode?: boolean;
+  audioTarget?: string | null;
   qualityRank: number;
   notes: string[];
 }

@@ -7,10 +7,10 @@ import { CreateJobResponse, Job } from '../models/job.model';
 
 export function mediaFormat(overrides: Partial<MediaFormat> = {}): MediaFormat {
   return {
-    id: 'yt:137+bestaudio',
+    id: 'yt:137+140',
     kind: 'video+audio',
     container: 'mp4',
-    label: '1080p · MP4 · h264 · muxed',
+    label: '1080p · MP4 · Video + sound',
     resolution: { width: 1920, height: 1080, label: '1080p' },
     videoCodec: 'h264',
     audioCodec: 'aac',
@@ -22,7 +22,7 @@ export function mediaFormat(overrides: Partial<MediaFormat> = {}): MediaFormat {
     downloadable: true,
     requiresMux: true,
     qualityRank: 1080000,
-    notes: ['Video and audio are delivered as separate streams and are muxed server-side with FFmpeg.'],
+    notes: ['Picture and sound are combined when the file is ready — the picture is never re-encoded.'],
     ...overrides,
   };
 }
@@ -208,7 +208,7 @@ export function healthReport(overrides: Partial<HealthReport> = {}): HealthRepor
         download: false,
         audioOnly: false,
         merge: false,
-        limitations: ['No authorized public API exposes Instagram media streams, so downloads are not offered at all.'],
+        limitations: ['Downloads are switched off on this server, so Instagram posts are described only.'],
       }),
     ],
     limits: { maxFileSizeBytes: 536_870_912, maxJobDurationMs: 900_000, jobTtlMs: 1_800_000, concurrency: 2 },

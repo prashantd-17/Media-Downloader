@@ -51,6 +51,30 @@ Liveness plus a full capability report. Always `200` while the process is alive.
         "limitations": ["DRM-protected content is never accessed."]
       }
     ],
+    "capabilities": {
+      "overall": "ready", "overallLabel": "Ready",
+      "summary": "All configured capabilities are working.",
+      "downloadAvailable": true,
+      "tools": [
+        { "name": "FFmpeg", "status": "ready", "version": "6.1", "detail": "Installed and executable." },
+        { "name": "FFprobe", "status": "ready", "version": "6.1", "detail": "Installed and executable." },
+        { "name": "Media engine (yt-dlp)", "status": "ready", "version": "2026.11.23", "detail": "Installed and executable." }
+      ],
+      "pipeline": { "queue": "ready", "storage": "ready", "downloadAvailable": "ready" },
+      "providers": [
+        {
+          "platform": "youtube", "displayName": "YouTube", "enabled": true,
+          "status": "ready", "statusLabel": "Ready",
+          "dimensions": {
+            "toolAvailability": "ready", "providerConfiguration": "ready", "formatDiscovery": "ready",
+            "download": "ready", "processing": "ready", "verification": "ready"
+          },
+          "metadata": true, "notes": ["Downloads are available for this platform."]
+        }
+      ],
+      "encoders": ["aac", "libmp3lame", "libopus", "libvorbis", "libx264", "libvpx-vp9"]
+    },
+    "downloadAvailable": true,
     "limits": { "maxFileSizeBytes": 536870912, "maxJobDurationMs": 900000, "jobTtlMs": 1800000, "concurrency": 2 },
     "jobs": { "total": 3, "byStatus": { "completed": 3 } }
   }
@@ -59,6 +83,22 @@ Liveness plus a full capability report. Always `200` while the process is alive.
 
 **The UI derives every capability badge from this endpoint.** If `download` is `false`, the
 interface says so — it does not offer a button that would fail.
+
+The `capabilities` block exists because "the binary is installed" is not the same claim as "a
+download will succeed". Six dimensions are reported independently, each with one of five statuses:
+
+| Dimension | Question it answers |
+| --- | --- |
+| `toolAvailability` | Are FFmpeg, FFprobe and the media engine installed *and runnable*? |
+| `providerConfiguration` | Does the provider have everything it needs to be attempted? |
+| `formatDiscovery` | Can real, downloadable formats be enumerated right now? |
+| `download` | Can bytes actually be fetched for a chosen format? |
+| `processing` | Can this server turn those bytes into the requested file? |
+| `verification` | Can the result be probed and proven before it is handed over? |
+
+Statuses: `ready`, `partially_configured`, `temporarily_unavailable`, `not_supported`,
+`configuration_error`. A metadata-only deployment therefore reports `download: not_supported`,
+`processing: ready` and `downloadAvailable: false` — instead of claiming everything is fine.
 
 ### `GET /api/health/ready`
 
@@ -85,16 +125,23 @@ Returns what the source actually exposes — never a client-side quality ladder:
     "metadataSource": "youtube-oembed",
     "formats": [
       {
-        "id": "yt:137+bestaudio", "kind": "video+audio", "container": "mp4",
-        "label": "1080p · MP4 · h264 · muxed",
+        "id": "yt:137+140", "kind": "video+audio",
+        "container": "mp4", "extension": "mp4", "sourceContainer": "webm",
+        "label": "1080p · MP4 · Video + sound", "qualityLabel": "1080p",
         "resolution": { "width": 1920, "height": 1080, "label": "1080p" },
-        "videoCodec": "h264", "audioCodec": "aac", "fps": 30, "bitrateKbps": 2500,
-        "fileSizeBytes": 104857600, "fileSizeIsEstimate": true,
-        "hasAudio": true, "downloadable": true, "requiresMux": true, "qualityRank": 1080000,
-        "notes": ["Video and audio are delivered as separate streams and are muxed server-side with FFmpeg."]
+        "videoCodec": "h264", "audioCodec": "opus", "fps": 30, "bitrateKbps": 2500,
+        "fileSizeBytes": 104857600, "fileSizeIsEstimate": false,
+        "hasAudio": true, "videoOnly": false, "downloadable": true, "requiresMux": true,
+        "audioTranscode": true, "audioTarget": "aac",
+        "streams": { "video": "137", "audio": "251" },
+        "audioOutput": null, "qualityRank": 1080000,
+        "notes": ["Picture and sound are combined when the file is ready — the picture is never re-encoded.", "Sound is prepared on the server so the file plays everywhere."]
       }
     ],
-    "audioOptions": [ { "id": "yt:140", "kind": "audio", "container": "m4a", "…": "…" } ],
+    "audioOptions": [
+      { "id": "yt:140", "kind": "audio", "container": "m4a", "extension": "m4a", "audioOutput": "m4a", "audioTranscode": false, "…": "…" },
+      { "id": "yt:140|mp3", "kind": "audio", "container": "mp3", "extension": "mp3", "audioOutput": "mp3", "audioTranscode": true, "audioTarget": "mp3", "…": "…" }
+    ],
     "formatSummary": { "videoCount": 5, "audioCount": 2, "hasDownloadable": true, "maxHeight": 1080, "audioOnlyAvailable": true },
     "capabilities": { "platform": "youtube", "…": "…", "canCreateJob": true },
     "limitations": ["…"],
@@ -109,9 +156,16 @@ Rules the backend enforces and the UI depends on:
 
 * `null` means "the source did not tell us" — duration, size, codecs and resolutions are never
   guessed.
-* `downloadable: false` is a first-class answer, not an error. Instagram returns
-  `422 UNSUPPORTED_CAPABILITY` with `details.capabilities.download === false` and a `limitations`
-  entry explaining that no authorized interface exists.
+* `downloadable: false` is a first-class answer, not an error. A platform with no authorized
+  download path on this deployment returns `422 UNSUPPORTED_CAPABILITY` with
+  `details.capabilities.download === false` and a `limitations` entry explaining why.
+* `container` is the container the finished file will have, decided from the **real codecs**
+  (`media-plan`): H.264 + Opus → MP4 with the audio converted (`audioTranscode: true`,
+  `audioTarget: "aac"`); VP9 + Opus → WebM untouched. `sourceContainer` says where the streams
+  actually came from. Nothing ever relies on `-strict -2` to force an illegal codec/container pair.
+* `streams` lists the exact source selectors. Video and audio are downloaded separately and merged
+  by the server whenever `requiresMux` is true, so an audio-only intermediate can never be promoted
+  to the final file (that failure surfaces as `SOURCE_NO_VIDEO`).
 * `UNSUPPORTED_URL` (unknown host) and `UNSUPPORTED_PROVIDER` (known but disabled) are distinct
   codes so the UI can explain the difference.
 * Partial metadata is reported through `metadataError` while still returning real format data.
@@ -212,6 +266,9 @@ sweeper (`JOB_TTL_MS`) rather than by a cancel call.
 | `FILE_TOO_LARGE` | 413 | Exceeds `MAX_FILE_SIZE_BYTES`. |
 | `STORAGE_FULL` | 503 | Free space below the reserve. |
 | `FFMPEG_UNAVAILABLE` / `FFMPEG_FAILED` | 503 / 500 | Media tooling missing or the pipeline failed. `details.stage` says which stage. |
+| `SOURCE_NO_VIDEO` | — (job error) | The downloaded source had no video stream, e.g. a provider that advertised a video but served audio. The job fails before producing a file. |
+| `SOURCE_NO_AUDIO` | — (job error) | The source has no audio track although the chosen format promised sound. |
+| `VERIFY_NO_VIDEO` / `VERIFY_NO_AUDIO` / `VERIFY_TRUNCATED` | — (job error) | The finished file failed verification. The bad output is deleted and the job is reported as failed with diagnostics. |
 | `PROVIDER_UNAVAILABLE` | 503 | Source unreachable or rate-limited upstream. |
 | `QUEUE_SATURATED` | 429 | Too many queued jobs. |
 | `RATE_LIMITED` | 429 | Per-IP limit; `Retry-After` present. |

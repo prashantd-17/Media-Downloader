@@ -13,7 +13,8 @@ import {
   ValidationError,
   isAppError,
 } from '../../utils/errors.js';
-import { buildOutputFileName, contentTypeForFile, extensionFor } from '../../utils/file-names.js';
+import { buildOutputFileName, contentTypeForFile } from '../../utils/file-names.js';
+import { buildPlan, describePlan } from '../processing/media-plan.js';
 import { STATUS_LABELS, isTerminal, toPublicJob } from './job.store.js';
 
 /**
@@ -118,7 +119,7 @@ export class JobService {
       const workDir = await this.files.createJobDir(jobId);
       await this.files.assertSpaceFor(0);
 
-      this.#transition(jobId, 'validating', { message: 'URL and provider validated' });
+      this.#transition(jobId, 'validating', { message: 'Link checked' });
 
       const current = this.store.get(jobId);
       const { provider, content, format } = await this.metadataService.resolveFormat(
@@ -128,7 +129,7 @@ export class JobService {
       );
       this.#throwIfAborted(jobId, signal);
 
-      this.#transition(jobId, 'inspecting', { message: 'Resolving metadata and stream plan' });
+      this.#transition(jobId, 'inspecting', { message: 'Reading media details' });
       let metadata = null;
       try {
         metadata = await provider.getMetadata(content, { signal });
@@ -144,7 +145,7 @@ export class JobService {
       const source = await provider.getAuthorizedMediaSource(content, format);
 
       this.#transition(jobId, 'downloading', {
-        message: source.transport === 'ytdlp' ? 'Downloading via media engine' : 'Downloading authorized streams',
+        message: 'Downloading',
         progress: { percent: 5 },
       });
 
@@ -161,25 +162,23 @@ export class JobService {
       this.#throwIfAborted(jobId, signal);
 
       this.#transition(jobId, 'processing', {
-        message: 'Preparing output with FFmpeg',
+        message: 'Preparing the file',
         progress: { percent: 62, bytes: download.bytes },
       });
 
-      const outputPath = await this.#produceOutput({
+      const { outputPath, plan } = await this.#produceOutput({
         jobId,
         workDir,
         format,
         source,
         download,
         signal,
-        title: this.store.get(jobId)?.title,
       });
       this.#throwIfAborted(jobId, signal);
 
-      this.#transition(jobId, 'verifying', { message: 'Verifying container, streams and duration', progress: { percent: 92 } });
-      const expectAudio = format.hasAudio;
+      this.#transition(jobId, 'verifying', { message: 'Checking the finished file', progress: { percent: 92 } });
       const expectVideo = format.kind !== 'audio';
-      const probe = await this.ffmpeg.probe(outputPath);
+      const expectAudio = format.hasAudio;
       const verification = await this.ffmpeg.verify(outputPath, {
         expectVideo,
         expectAudio,
@@ -190,8 +189,8 @@ export class JobService {
       const stat = await fs.promises.stat(outputPath);
       const fileName = buildOutputFileName({
         title: this.store.get(jobId)?.title ?? `${this.store.get(jobId)?.platform ?? 'media'}-${jobId.slice(-6)}`,
-        quality: format.resolution?.label ?? format.label,
-        extension: extensionFor(format.container),
+        quality: format.resolution?.label ?? format.qualityLabel ?? format.label,
+        extension: plan.extension,
       });
 
       const completedAt = new Date();
@@ -217,7 +216,7 @@ export class JobService {
           fileName,
           path: outputPath,
           sizeBytes: stat.size,
-          container: format.container,
+          container: plan.container,
           durationSec: verification.durationSec,
           hasAudio: verification.hasAudio,
           hasVideo: verification.hasVideo,
@@ -241,75 +240,122 @@ export class JobService {
   }
 
   /**
-   * Turns downloaded artifacts into the final deliverable:
-   *  - already-muxed source: remux (stream copy) into the requested container,
-   *  - separate video + audio streams: mux with FFmpeg (sync preserved by stream copy),
-   *  - audio-only selected: extract/transcode to the requested audio container.
+   * Turns downloaded artifacts into the final deliverable.
+   *
+   * The decision of *what* to produce lives in `media-plan`: probe the real streams, then either
+   * stream-copy everything (fast, lossless) or convert only the audio when the target container
+   * cannot hold the source codec. Video is never re-encoded.
+   *
+   * @returns {Promise<{ outputPath: string, plan: object }>}
    */
-  async #produceOutput({ jobId, workDir, format, source, download, signal, title }) {
+  async #produceOutput({ jobId, workDir, format, download, signal }) {
     const artifacts = download.artifacts;
-    const container = format.container;
-    const extension = extensionFor(container);
-    const outputPath = path.join(workDir, `output${extension}`);
-    const expectedDurationSec = null;
+    const requestedContainer = format.container;
 
     if (format.kind === 'audio') {
-      const input = artifacts[0]?.path;
-      if (!input) throw new ProcessingError('No media stream was downloaded to convert to audio.');
-      this.#transition(jobId, 'processing', { message: 'Extracting audio track', progress: { percent: 68 } });
+      const input = artifacts.find((entry) => entry.kind === 'audio') ?? artifacts[0];
+      if (!input) {
+        throw new ProcessingError('We could not find an audio track to save for this media.', { code: 'SOURCE_NO_AUDIO' });
+      }
+      const probe = await this.ffmpeg.probe(input.path);
+      if (!probe.audio) {
+        throw new ProcessingError('This media does not contain an audio track.', { code: 'SOURCE_NO_AUDIO' });
+      }
+      const plan = buildPlan({
+        audioCodec: probe.audio.codec,
+        requestedContainer: format.audioOutput ?? requestedContainer,
+        hasVideo: false,
+        hasAudio: true,
+      });
+      const outputPath = path.join(workDir, `output.${plan.extension}`);
+      this.#transition(jobId, 'processing', { message: 'Preparing the audio file', progress: { percent: 68 } });
+      this.logger?.info?.('audio plan', { jobId, ...describePlan(plan) });
       await this.ffmpeg.extractAudio({
-        input,
+        input: input.path,
         output: outputPath,
-        sourceAudioCodec: format.audioCodec,
-        expectedDurationSec,
+        plan,
+        expectedDurationSec: probe.durationSec,
         signal,
         onProgress: ({ percent }) => percent !== null && this.#progress(jobId, 68 + percent * 0.2),
       });
-      return outputPath;
+      return { outputPath, plan };
     }
 
     const videoArtifact = artifacts.find((entry) => entry.kind === 'video') ?? artifacts[0];
-    const audioArtifact = artifacts.find((entry) => entry.kind === 'audio');
-
-    if (download.alreadyMuxed || !audioArtifact) {
-      // Single file already contains everything we need: remux without re-encoding.
-      this.#transition(jobId, 'processing', { message: 'Remuxing container (stream copy)', progress: { percent: 70 } });
-      await this.ffmpeg.remux({
-        input: videoArtifact.path,
-        output: outputPath,
-        container,
-        expectedDurationSec,
-        signal,
-        onProgress: ({ percent }) => percent !== null && this.#progress(jobId, 70 + percent * 0.2),
-      });
-      return outputPath;
+    const audioArtifact = artifacts.find((entry) => entry.kind === 'audio') ?? null;
+    if (!videoArtifact) {
+      throw new ProcessingError('We could not find a downloadable video in this media.', { code: 'SOURCE_NO_VIDEO' });
     }
 
-    if (!format.hasAudio) {
-      // Explicitly video-only: keep it video-only and say so in the job record.
-      this.store.appendHistory(jobId, { status: 'processing', message: 'Selected format has no audio stream (video-only).' });
-      await this.ffmpeg.remux({
-        input: videoArtifact.path,
-        output: outputPath,
-        container,
-        expectedDurationSec,
-        signal,
-        onProgress: ({ percent }) => percent !== null && this.#progress(jobId, 70 + percent * 0.2),
+    const videoProbe = await this.ffmpeg.probe(videoArtifact.path);
+    if (!videoProbe.video) {
+      // Happens when a source "video" stream is actually audio-only (the Instagram failure mode):
+      // fail before producing a file, never after.
+      throw new ProcessingError('This media does not contain a video stream to save.', {
+        code: 'SOURCE_NO_VIDEO',
+        details: { selector: videoArtifact.selector ?? null, container: videoArtifact.container ?? null },
       });
-      return outputPath;
     }
 
-    this.#transition(jobId, 'merging', { message: 'Muxing video and audio streams', progress: { percent: 82 } });
-    await this.ffmpeg.mux({
-      video: videoArtifact.path,
-      audio: audioArtifact.path,
+    let audioCodec = null;
+    let audioProbe = null;
+    if (audioArtifact && format.hasAudio) {
+      audioProbe = await this.ffmpeg.probe(audioArtifact.path);
+      if (!audioProbe.audio) {
+        throw new ProcessingError('The audio stream for this media could not be downloaded.', { code: 'SOURCE_NO_AUDIO' });
+      }
+      audioCodec = audioProbe.audio.codec;
+    } else if (format.hasAudio && videoProbe.audio) {
+      audioCodec = videoProbe.audio.codec;
+    } else if (format.hasAudio) {
+      throw new ProcessingError('This media is missing its audio stream, so the file would play silently.', {
+        code: 'SOURCE_NO_AUDIO',
+      });
+    }
+
+    const plan = buildPlan({
+      videoCodec: videoProbe.video.codec,
+      audioCodec,
+      requestedContainer,
+      hasVideo: true,
+      hasAudio: format.hasAudio,
+    });
+    const outputPath = path.join(workDir, `output.${plan.extension}`);
+    const expectedDurationSec = videoProbe.durationSec ?? null;
+
+    this.logger?.info?.('output plan', {
+      jobId,
+      requested: requestedContainer,
+      ...describePlan(plan),
+      reasons: plan.reasons,
+      videoCodec: videoProbe.video.codec,
+      audioCodec,
+    });
+
+    if (audioArtifact && audioProbe) {
+      this.#transition(jobId, 'merging', { message: 'Combining picture and sound', progress: { percent: 82 } });
+      await this.ffmpeg.mux({
+        video: videoArtifact.path,
+        audio: audioArtifact.path,
+        output: outputPath,
+        plan,
+        expectedDurationSec,
+        signal,
+        onProgress: ({ percent }) => percent !== null && this.#progress(jobId, 82 + percent * 0.1),
+      });
+      return { outputPath, plan };
+    }
+
+    this.#transition(jobId, 'processing', { message: 'Preparing the final file', progress: { percent: 78 } });
+    await this.ffmpeg.remux({
+      input: videoArtifact.path,
       output: outputPath,
-      container,
+      plan,
       expectedDurationSec,
       signal,
-      onProgress: ({ percent }) => percent !== null && this.#progress(jobId, 82 + percent * 0.1),
+      onProgress: ({ percent }) => percent !== null && this.#progress(jobId, 78 + percent * 0.12),
     });
-    return outputPath;
+    return { outputPath, plan };
   }
 
   async #fail(jobId, error) {

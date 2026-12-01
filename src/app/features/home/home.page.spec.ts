@@ -80,7 +80,9 @@ describe('HomePage', () => {
 
   it('summarises the engine and server limits from the health report', () => {
     const element = create();
-    expect(element.textContent).toContain('stream engine 2026.11.23');
+    // Plain language only: no binary names or version strings in the interface.
+    expect(element.textContent).toContain('downloads ready');
+    expect(element.textContent).not.toContain('2026.11.23');
     expect(element.textContent).toContain('512 MB');
   });
 
@@ -153,7 +155,7 @@ describe('HomePage', () => {
     fixture.detectChanges();
 
     expect(jobs.createCalls).toEqual([
-      { url: 'https://www.youtube.com/watch?v=aqz-KE-bpKQ', formatId: 'yt:137+bestaudio' },
+      { url: 'https://www.youtube.com/watch?v=aqz-KE-bpKQ', formatId: 'yt:137+140' },
     ]);
     expect(notifications.messages.some((entry) => entry.detail?.includes('reported live'))).toBe(true);
   });
@@ -223,7 +225,7 @@ describe('HomePage', () => {
       }),
     );
     const element = create();
-    expect(element.textContent).toContain('engine disabled — metadata only');
+    expect(element.textContent).toContain('descriptions only');
   });
 
   it('does not submit while an inspection is already running', () => {

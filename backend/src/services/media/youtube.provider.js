@@ -1,5 +1,5 @@
 import { MediaProvider } from './provider.interface.js';
-import { mapYtDlpFormats } from './format.service.js';
+import { mapYtDlpFormats, parseSelector } from './format.service.js';
 import {
   MediaUnavailableError,
   ProviderError,
@@ -80,11 +80,13 @@ export class YouTubeProvider extends MediaProvider {
 
   #cache = new Map();
 
-  constructor({ config, logger, ytdlp, fetchJson = defaultFetchJson }) {
+  constructor({ config, logger, ytdlp, fetchJson = defaultFetchJson, encoders = null }) {
     super();
     this.config = config;
     this.logger = logger;
     this.ytdlp = ytdlp;
+    // Function returning the encoder names this FFmpeg build supports (nulls out impossible outputs).
+    this.encoders = encoders;
     // Injected so metadata paths (Data API / oEmbed) are unit-testable without network access.
     this.fetchJson = fetchJson;
     this.cacheTtlMs = 60_000;
@@ -293,6 +295,9 @@ export class YouTubeProvider extends MediaProvider {
 
     const mapped = mapYtDlpFormats(json.formats ?? [], {
       maxFileSizeBytes: this.config.MAX_FILE_SIZE_BYTES,
+      audioOutputs: this.config.AUDIO_OUTPUT_FORMATS,
+      availableEncoders: this.encoders ? this.encoders() : null,
+      idPrefix: 'yt',
     });
     if (mapped.videoFormats.length === 0 && mapped.audioFormats.length === 0) {
       mapped.limitations.push('The platform did not expose any downloadable streams for this item.');
@@ -300,6 +305,13 @@ export class YouTubeProvider extends MediaProvider {
     return mapped;
   }
 
+  /**
+   * Resolves a chosen catalogue entry into the exact streams to download.
+   *
+   * MediaDock downloads the video and audio streams separately and merges them itself, so the
+   * resulting container is decided by `media-plan` from the real codecs rather than by yt-dlp's
+   * default merge behaviour (which put Opus into MP4 and failed).
+   */
   async getAuthorizedMediaSource(content, format) {
     const engine = await this.ytdlp.status();
     if (!engine.available) {
@@ -311,22 +323,38 @@ export class YouTubeProvider extends MediaProvider {
     if (!format?.id?.startsWith('yt:')) {
       throw new ValidationError('The selected format does not belong to the YouTube provider.', { field: 'formatId' });
     }
-    const selector = format.id.slice(3);
-    if (!/^[A-Za-z0-9][A-Za-z0-9._+-]{0,119}$/.test(selector)) {
-      throw new ValidationError('The selected format id is not valid.', { field: 'formatId' });
-    }
+    const parsed = parseSelector(format.id.slice(3));
     if (!format.downloadable) {
-      throw new UnsupportedError('That format cannot be downloaded on this server.', {
+      throw new UnsupportedError('That format cannot be produced on this server.', {
         formatId: format.id,
         notes: format.notes,
       });
     }
+
+    const streams = [];
+    if (format.kind === 'audio') {
+      streams.push({ kind: 'audio', selector: parsed.videoSelector, bytes: format.fileSizeBytes ?? null });
+    } else {
+      const videoSelector = format.streams?.video ?? parsed.videoSelector;
+      const audioSelector = format.streams?.audio ?? (parsed.merged ? parsed.audioSelector : null);
+      if (!videoSelector) {
+        throw new UnsupportedError('This selection has no video stream. Choose a video quality to download.', {
+          formatId: format.id,
+        });
+      }
+      streams.push({ kind: 'video', selector: videoSelector, bytes: null });
+      if (audioSelector) streams.push({ kind: 'audio', selector: audioSelector, bytes: null });
+    }
+
     return {
       transport: 'ytdlp',
+      url: content.canonicalUrl,
       container: format.container,
       hasAudio: format.hasAudio,
       requiresMux: Boolean(format.requiresMux),
-      ytdlp: { url: content.canonicalUrl, selector },
+      audioOutput: format.audioOutput ?? null,
+      streams,
+      ytdlp: { url: content.canonicalUrl, selector: parsed.videoSelector },
       allowedHosts: ['*.googlevideo.com', '*.youtube.com', '*.ytimg.com', '*.googleusercontent.com'],
     };
   }
@@ -347,6 +375,7 @@ export class YouTubeProvider extends MediaProvider {
       platform: this.platform,
       displayName: this.displayName,
       enabled: true,
+      requiresEngine: true,
       metadata: true,
       metadataSource: this.config.YOUTUBE_API_KEY ? 'youtube-data-api-v3 + oembed' : 'youtube-oembed',
       formatDiscovery: engineAvailable,

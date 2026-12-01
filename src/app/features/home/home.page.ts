@@ -51,14 +51,26 @@ export class HomePage implements OnInit {
   readonly downloadManagerVisible = computed(() => this.jobs.job() !== null);
   readonly hasResult = computed(() => this.inspection() !== null);
 
+  /** Plain-language service state — never a binary name or a version string. */
   readonly engineLabel = computed(() => {
-    const engine = this.platformService.health()?.checks?.mediaEngine;
-    if (!engine) return 'checking engine…';
-    if (engine.available) return `stream engine ${engine.version ? engine.version.split(' ')[0] : 'ready'}`;
-    return engine.enabled ? 'engine unavailable' : 'engine disabled — metadata only';
+    const health = this.platformService.health();
+    if (!health) return 'checking service…';
+    const report = health.capabilities;
+    if (report) {
+      if (report.downloadAvailable) return 'downloads ready';
+      return 'descriptions only';
+    }
+    const engine = health.checks?.mediaEngine;
+    if (!engine) return 'checking service…';
+    if (engine.available) return 'downloads ready';
+    return engine.enabled ? 'downloads paused' : 'descriptions only';
   });
 
-  readonly engineReady = computed(() => this.platformService.health()?.checks?.mediaEngine?.available === true);
+  readonly engineReady = computed(() => {
+    const report = this.platformService.health()?.capabilities;
+    if (report) return report.downloadAvailable;
+    return this.platformService.health()?.checks?.mediaEngine?.available === true;
+  });
 
   readonly errorCode = computed(() => this.inspectError()?.code ?? null);
 

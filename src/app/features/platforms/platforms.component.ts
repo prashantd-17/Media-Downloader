@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/c
 import { IconComponent } from '../../shared/components/icon/icon.component';
 import { PlatformService } from '../../core/services/platform.service';
 import { ProviderCapabilities } from '../../models/media.model';
+import { CapabilityStatus, ProviderCapabilityReport } from '../../models/health.model';
 import { formatBytes } from '../../shared/format';
 
 interface PlatformCard {
@@ -117,8 +118,13 @@ export class PlatformsComponent {
 
   readonly cards = computed<PlatformCard[]>(() => {
     const capabilities = this.platformService.providers();
-    return capabilities.map((capability) => this.toCard(capability));
+    const report = this.platformService.health()?.capabilities;
+    return capabilities.map((capability) =>
+      this.toCard(capability, report?.providers.find((entry) => entry.platform === capability.platform) ?? null),
+    );
   });
+
+  readonly summary = computed(() => this.platformService.health()?.capabilities?.summary ?? null);
 
   formatBytes = formatBytes;
 
@@ -132,49 +138,73 @@ export class PlatformsComponent {
     this.platformService.load(true);
   }
 
-  private toCard(capability: ProviderCapabilities): PlatformCard {
+  private dimensionRow(label: string, status: CapabilityStatus, _report: ProviderCapabilityReport): { label: string; value: string; ok: boolean | null } {
+    const words = status.replace(/_/g, ' ');
+    return {
+      label,
+      value: words.charAt(0).toUpperCase() + words.slice(1),
+      ok: status === 'ready' ? true : status === 'not_supported' ? null : false,
+    };
+  }
+
+  /** Maps the five server states onto the three visual states the cards use. */
+  private stateFor(report: ProviderCapabilityReport | null, capability: ProviderCapabilities): PlatformCard['state'] {
+    if (report) {
+      if (report.dimensions.download === 'ready') return 'ready';
+      if (report.status === 'temporarily_unavailable' || report.status === 'configuration_error') return 'unavailable';
+      return capability.metadata ? 'metadata-only' : 'unavailable';
+    }
+    return capability.download ? 'ready' : capability.metadata ? 'metadata-only' : 'unavailable';
+  }
+
+  private toCard(capability: ProviderCapabilities, report: ProviderCapabilityReport | null = null): PlatformCard {
     const isYouTube = capability.platform === 'youtube';
     const canDownload = capability.download;
-    const state: PlatformCard['state'] = canDownload
-      ? 'ready'
-      : capability.metadata
-        ? 'metadata-only'
-        : 'unavailable';
-    const stateLabel = canDownload ? 'processing ready' : capability.metadata ? 'metadata only' : 'not configured';
+    const state = this.stateFor(report, capability);
+    const stateLabel = report
+      ? report.statusLabel.toLowerCase()
+      : canDownload
+        ? 'downloads ready'
+        : capability.metadata
+          ? 'descriptions only'
+          : 'not available';
 
     return {
       platform: capability.platform,
       name: capability.displayName,
       icon: isYouTube ? 'youtube' : 'instagram',
       tagline: isYouTube
-        ? 'Public metadata always; stream processing when the server has the media engine enabled.'
-        : 'Metadata via the official oEmbed API when configured. Streams are not offered at all.',
+        ? 'Links are described for free; downloads work when this server has downloads enabled.'
+        : 'Public posts and reels, with no sign-in and no scraping. Private content is never accessed.',
       capabilities: capability,
       state,
       stateLabel,
-      rows: [
-        {
-          label: 'Metadata',
-          value: capability.metadata ? `via ${capability.metadataSource}` : 'not available',
-          ok: capability.metadata,
-        },
-        {
-          label: 'Format discovery',
-          value: capability.formatDiscovery ? 'live from source' : 'not exposed by an authorized API',
-          ok: capability.formatDiscovery,
-        },
-        {
-          label: 'Video + audio muxing',
-          value: capability.merge ? 'server-side (FFmpeg)' : 'unavailable',
-          ok: capability.merge,
-        },
-        {
-          label: 'Audio-only output',
-          value: capability.audioOnly ? 'supported' : 'unavailable',
-          ok: capability.audioOnly,
-        },
-      ],
-      notes: capability.limitations,
+      rows: report
+        ? [
+          this.dimensionRow('Reading media details', report.metadata ? 'ready' : 'not_supported', report),
+          this.dimensionRow('Finding formats', report.dimensions.formatDiscovery, report),
+          this.dimensionRow('Downloading', report.dimensions.download, report),
+          this.dimensionRow('Preparing the file', report.dimensions.processing, report),
+          this.dimensionRow('Checking the result', report.dimensions.verification, report),
+        ]
+        : [
+          {
+            label: 'Media details',
+            value: capability.metadata ? 'available' : 'not available',
+            ok: capability.metadata,
+          },
+          {
+            label: 'Format options',
+            value: capability.formatDiscovery ? 'available' : 'not available',
+            ok: capability.formatDiscovery,
+          },
+          {
+            label: 'Downloading',
+            value: canDownload ? 'available' : 'not available',
+            ok: canDownload,
+          },
+        ],
+      notes: report?.notes ?? capability.limitations,
     };
   }
 }

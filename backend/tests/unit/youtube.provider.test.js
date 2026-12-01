@@ -131,11 +131,17 @@ describe('YouTubeProvider', () => {
     const formats = await instance.getAvailableFormats(content);
     assert.equal(formats.videoFormats.length, 1);
     assert.equal(formats.videoFormats[0].resolution.label, '1080p');
-    assert.equal(formats.audioFormats.length, 1);
+    assert.deepEqual(formats.audioFormats.map((entry) => entry.container), ['m4a', 'mp3']);
 
     const source = await instance.getAuthorizedMediaSource(content, formats.videoFormats[0]);
     assert.equal(source.transport, 'ytdlp');
-    assert.equal(source.ytdlp.selector, '137+bestaudio');
+    // Streams are downloaded separately so MediaDock can pick the container from the real codecs.
+    assert.deepEqual(source.streams, [
+      { kind: 'video', selector: '137', bytes: null },
+      { kind: 'audio', selector: '140', bytes: null },
+    ]);
+    assert.equal(source.container, 'mp4');
+    assert.equal(source.hasAudio, true);
     assert.ok(source.allowedHosts.includes('*.googlevideo.com'));
   });
 

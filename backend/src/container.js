@@ -46,9 +46,13 @@ export async function createContainer(config, { logger = createLogger({ level: c
   }
   await ytdlp.status();
 
+  // Providers need to know which audio encoders exist so the catalogue never offers MP3 on an
+  // FFmpeg build without libmp3lame, etc.
+  const encoderInfo = () => ffmpeg.availableEncoders();
+
   const registry = new ProviderRegistry({ logger: log });
-  registry.register(new YouTubeProvider({ config, logger: log, ytdlp }));
-  registry.register(new InstagramProvider({ config, logger: log }));
+  registry.register(new YouTubeProvider({ config, logger: log, ytdlp, encoders: encoderInfo }));
+  registry.register(new InstagramProvider({ config, logger: log, ytdlp, encoders: encoderInfo }));
   if (config.ENABLE_FIXTURE_PROVIDER) {
     registry.register(new FixtureProvider({ config, logger: log, ffmpeg }));
   }

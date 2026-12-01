@@ -8,10 +8,13 @@ automatic cleanup.
   <em>Your media. Your format. Your control.</em>
 </p>
 
-MediaDock is deliberately boring about what it cannot do. It does not bypass DRM, paywalls or
-authentication, it does not scrape undocumented endpoints, and it never invents a resolution, a file
-size or a download link. When a platform (notably Instagram) exposes no authorized way to obtain
-media streams, the interface says so and disables the action.
+MediaDock is deliberately boring about what it cannot do. It does not bypass DRM, paywalls, logins or
+geographic restrictions, it never invents a resolution, a file size or a download link, and it never
+reports a file as ready unless the finished file has been probed and proven.
+
+Download capability comes from an operator-installed `yt-dlp` engine, which MediaDock drives but does
+not reimplement. With that engine off — the default — the app is an honest, fully working
+inspection tool that tells you downloads are switched off instead of failing later.
 
 ---
 
@@ -21,9 +24,9 @@ media streams, the interface says so and disables the action.
 | --- | --- |
 | Web | Angular 21, standalone components, zoneless change detection, signals, reactive forms, RxJS, hand-written SCSS design tokens, inline SVG icon set. |
 | API | Node 20+, Express 5, Zod validation, structured JSON logging, `express-rate-limit`, SSRF guard, per-job hashed capability tokens. |
-| Media | FFmpeg / FFprobe (`@ffmpeg-installer` + `@ffprobe-installer`, system install supported), optional `yt-dlp` stream engine. |
+| Media | FFmpeg / FFprobe (`@ffmpeg-installer` + `@ffprobe-installer`, system install supported), optional `yt-dlp` stream engine, and a codec/container decision layer (`media-plan`) that never relies on `-strict -2`. |
 | Jobs | In-process queue with bounded concurrency, `AbortController` cancellation, heartbeats, timeouts, TTL sweeper, crash recovery. |
-| Tests | `node:test` (187 unit + 50 integration) and Vitest + Angular TestBed (163 tests). |
+| Tests | `node:test` (285 backend unit + integration) and Vitest + Angular TestBed (170 tests). |
 
 ```
 browser ──HTTP──► Angular SPA ──/api──► Express API ──► provider adapter ──► ffmpeg/ffprobe ──► temp dir
@@ -87,10 +90,13 @@ Every response is `{ success, data }` or `{ success, error: { code, message, det
 | Provider adapter interface + capability reporting | ✅ | Integration tests; UI reads `/api/health` |
 | Metadata inspection (oEmbed / local ffprobe) | ✅ | Integration tests with stubbed HTTP; live network **unverified** here |
 | Format catalogue with honest `downloadable` flags | ✅ | Integration tests assert `null` instead of fabricated values |
-| Instagram honesty path | ✅ (no downloads) | `422 UNSUPPORTED_CAPABILITY`, `download:false` asserted |
+| Codec-aware containers (Opus → AAC for MP4, VP9/Opus → WebM) | ✅ | Fixture integration: real H.264+Opus file → MP4 whose audio probes as `aac`, video still `h264` |
+| Split video+audio merge with explicit `-map` | ✅ | Merge args snapshotted; fixture pipeline merges two streams and verifies both |
+| Instagram downloads via the optional engine | ⚠️ implemented, live call unverified | Provider unit tests with a fake engine; image-only posts and carousels handled honestly |
 | Job queue, concurrency limits, saturation | ✅ | 5 concurrent jobs against `concurrency: 2` |
 | Lifecycle `queued → … → completed/failed/cancelled` | ✅ | Lifecycle integration suite |
-| FFmpeg mux / audio extraction + FFprobe verification | ✅ | Output inspected with FFprobe; junk input fails cleanly |
+| FFmpeg mux / audio extraction + FFprobe verification | ✅ | Output probed for container, video, audio audit; junk input fails cleanly |
+| No audio-only intermediate can become a "video" | ✅ | Integration test with a provider that lies → `failed / SOURCE_NO_VIDEO`, zero output files |
 | SSE progress with polling fallback | ✅ | Backend SSE test + frontend `JobService` specs |
 | Cancellation, TTL expiry, orphan cleanup, crash recovery | ✅ | Integration suites; `WORKER_RESTARTED`, `JOB_EXPIRED` |
 | Range requests / 206 for players | ✅ | Integration test asserts `Content-Range` |
@@ -98,24 +104,64 @@ Every response is `{ success, data }` or `{ success, error: { code, message, det
 | Responsive premium UI, dark/light, a11y landmarks | ✅ | 163 component/service specs in jsdom |
 | Docker images + Render blueprint | ✅ authored | Not exercised on a cloud registry — see `docs/DEPLOYMENT.md` |
 | Redis/BullMQ queue, multi-replica scale-out | ⛔ not implemented | Documented as the scale-out path; single instance by design |
-| Real YouTube stream download | ⚠️ unverified | Code paths tested with a fake `yt-dlp`; this environment cannot reach youtube.com |
-| Instagram downloads | ⛔ not offered | No authorized API exists; the UI says so |
+| Real YouTube / Instagram stream download | ⚠️ unverified | Code paths tested end to end with a fake engine and local fixtures; this environment cannot reach the platforms |
+| Capability report separated into six dimensions | ✅ | `capabilities.service` unit tests; `npm run doctor` prints the same table |
 
 Legend: ✅ implemented and tested in this repository · ⚠️ implemented, live third-party call not
 exercised here · ⛔ intentionally absent.
 
 ---
 
+## Bugs fixed in this pass
+
+Three real defects were reported and repaired at the root — not patched over.
+
+### 1. `yt:270+bestaudio` failed with `FFMPEG_FAILED` (~60 %)
+
+**Cause.** The pipeline stream-copied whatever yt-dlp produced into MP4. YouTube serves Opus audio
+(and often VP9 video); MP4 cannot hold Opus, so FFmpeg failed while writing the header.
+
+**Fix.** `backend/src/services/processing/media-plan.js` now decides container and conversion from
+the *probed* codecs: video is always stream-copied; audio is copied when the container supports it
+and converted **only** when it does not (Opus → AAC for MP4). VP9/AV1 sources go to WebM instead of
+being forced into MP4, MP4 outputs get `+faststart`, and audio-only deliverables are handled
+separately. `-strict -2` is never emitted (asserted by a unit test).
+
+### 2. Instagram produced a file with audio and `hasVideo:false`
+
+**Cause.** A video format was paired with an audio stream by heuristic, and the download layer
+labelled whatever landed on disk as `kind:'video'` — then promoted `files[0]`. An audio-only
+intermediate became the "result", and verification rejected it after the fact.
+
+**Fix.** Video and audio are downloaded as separate, individually named streams that carry their
+true kind; `findProducedFile` reports every artifact. `#produceOutput` probes the video artifact
+before doing any work and fails with `SOURCE_NO_VIDEO` when it has no video stream, so nothing is
+produced. Verification still runs and still deletes bad output — it is no longer the first line of
+defence.
+
+### 3. `doctor` / `/api/health` said everything was available while downloads failed
+
+**Cause.** Capability booleans were derived from "is the yt-dlp binary present".
+
+**Fix.** `capabilities.service.js` reports six independent dimensions (`toolAvailability`,
+`providerConfiguration`, `formatDiscovery`, `download`, `processing`, `verification`) with five
+statuses (`ready`, `partially_configured`, `temporarily_unavailable`, `not_supported`,
+`configuration_error`). `/api/health` and `npm run doctor` print the same report; the UI renders it.
+A metadata-only deployment now says so instead of claiming health.
+
+---
+
 ## Testing
 
 ```bash
-cd backend && npm test     # 237 tests: unit + integration (fixtures, fake yt-dlp, stub provider)
-npm test                   # 163 tests: Vitest + Angular TestBed in jsdom
+cd backend && npm test     # 285 tests: unit + integration (fixtures, fake yt-dlp, stub provider)
+npm test                   # 170 tests: Vitest + Angular TestBed in jsdom
 npx ng build               # production build, budget-checked (400 kB initial / 700 kB max)
 ```
 
-Integration tests boot the real Express app against a real temp directory and real FFmpeg, with a
-local HTTP fixture provider standing in for a platform. They cover the failure modes that matter:
+Integration tests boot the real Express app against a real temp directory and **real FFmpeg**, with a
+local HTTP fixture provider and local media fixtures (`sample-av.mp4`, `sample-video-only.mp4`,
+`sample-audio.m4a`, `sample-h264-opus.mkv`, `sample-vp9-opus.webm`) standing in for a platform. They cover the failure modes that matter:
 FFmpeg missing, FFmpeg failure, storage unavailable, worker restart, cancellation mid-download,
 expiry, concurrency saturation, bad tokens and cleanup.
 

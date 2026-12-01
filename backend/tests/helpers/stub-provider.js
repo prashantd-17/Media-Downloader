@@ -140,6 +140,19 @@ export class StubProvider extends MediaProvider {
       };
     }
 
+    // The Bug 2 reproduction: the provider claims a video stream (kind: 'video', MP4 container)
+    // but the bytes it hands over are audio-only. The pipeline must refuse to promote them.
+    if (this.behavior.audioOnlySource && operation !== 'audio') {
+      return {
+        transport: 'http',
+        container: 'mp4',
+        hasAudio: true,
+        requiresMux: false,
+        streams: [{ url: `${this.origin}/audio.m4a`, kind: 'video', container: 'mp4' }],
+        allowedHosts: ['127.0.0.1', 'localhost'],
+      };
+    }
+
     const streams = operation === 'merge'
       ? [
         { url: `${this.origin}/video.mp4`, kind: 'video', container: 'mp4' },

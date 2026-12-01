@@ -45,15 +45,20 @@
         <md-icon name="alert" [size]="16" />
         <div>
           <p class="manager__error-title">{{ job()?.error?.message }}</p>
-          <p class="manager__error-code md-mono">
-            {{ job()?.error?.code }}
-            @if (job()?.error?.details; as details) {
-              <span> · {{ details | json }}</span>
-            }
-          </p>
           <p class="manager__error-hint">
             Temporary files for this job were removed. Nothing was reported as completed.
           </p>
+          @if (job()?.error?.code) {
+            <details class="manager__error-tech" data-testid="job-error-technical">
+              <summary>Technical details</summary>
+              <dl>
+                <div><dt>Reference</dt><dd class="md-mono">{{ job()?.error?.code }}</dd></div>
+                @if (job()?.error?.details; as details) {
+                  <div><dt>Context</dt><dd class="md-mono">{{ details | json }}</dd></div>
+                }
+              </dl>
+            </details>
+          }
         </div>
       </div>
       <div class="manager__actions">
