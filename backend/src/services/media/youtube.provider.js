@@ -116,7 +116,11 @@ export class YouTubeProvider extends MediaProvider {
   async #engineJson(content, { signal } = {}) {
     return this.#cache.get(
       `engine:${content.contentId}`,
-      () => this.ytdlp.dumpJson(content.canonicalUrl, { signal }),
+      () => this.ytdlp.dumpJson(content.canonicalUrl, {
+        signal,
+        // Correlation for diagnostics: every engine log line can name the media it was working on.
+        context: { platform: this.platform, contentId: content.contentId },
+      }),
       { signal },
     );
   }
@@ -212,7 +216,7 @@ export class YouTubeProvider extends MediaProvider {
         };
       }
       throw new ProviderError('YouTube metadata could not be retrieved by any authorized source.', {
-        code: 'PROVIDER_UNAVAILABLE',
+        code: 'VIDEO_UNAVAILABLE',
         details: { attempts: errors },
         retryable: true,
       });
@@ -273,10 +277,16 @@ export class YouTubeProvider extends MediaProvider {
         retryable: error?.retryable ?? null,
         diagnostics: error?.diagnostics ?? null,
       });
+      // Never cached (see InspectionCache.isCacheable) and never dressed up as a successful
+      // discovery: the category travels with the limitation so the UI can be specific.
       return {
         videoFormats: [],
         audioFormats: [],
-        limitations: [`Stream discovery failed: ${error.message}`],
+        limitations: [error.message],
+        discoveryFailed: true,
+        category: error?.category ?? error?.code ?? 'EXTRACTION_FAILED',
+        retryable: error?.retryable ?? false,
+        retryAfterSec: error?.retryAfterSec ?? null,
       };
     }
 

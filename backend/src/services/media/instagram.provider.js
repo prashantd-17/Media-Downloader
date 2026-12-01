@@ -98,7 +98,10 @@ export class InstagramProvider extends MediaProvider {
   async #engineJson(content, { signal } = {}) {
     return this.#cache.get(
       `ig:${content.contentId}`,
-      () => this.ytdlp.dumpJson(content.canonicalUrl, { signal }),
+      () => this.ytdlp.dumpJson(content.canonicalUrl, {
+        signal,
+        context: { platform: this.platform, contentId: content.contentId },
+      }),
       { signal },
     );
   }
@@ -130,7 +133,7 @@ export class InstagramProvider extends MediaProvider {
         }
       } catch (error) {
         this.logger?.warn?.('instagram metadata via engine failed', { message: error.message });
-        if (error?.code === 'PROVIDER_PRIVATE' || error?.code === 'PROVIDER_RESTRICTED') throw error;
+        if (error?.code === 'VIDEO_UNAVAILABLE') throw error;
       }
     }
 
@@ -200,6 +203,10 @@ export class InstagramProvider extends MediaProvider {
         videoFormats: [],
         audioFormats: [],
         limitations: [error.message],
+        discoveryFailed: true,
+        category: error?.category ?? error?.code ?? 'EXTRACTION_FAILED',
+        retryable: error?.retryable ?? false,
+        retryAfterSec: error?.retryAfterSec ?? null,
       };
     }
 

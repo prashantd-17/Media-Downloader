@@ -5,7 +5,9 @@ import { loadConfig } from '../../src/config/env.js';
 describe('configuration validation', () => {
   it('applies safe defaults', () => {
     const config = loadConfig({ NODE_ENV: 'test', PORT: '8099' });
-    assert.equal(config.JOB_CONCURRENCY, 2);
+    assert.equal(config.JOB_CONCURRENCY, 1, 'production default serializes media extraction');
+    assert.equal(config.INSPECT_CACHE_TTL_MS, 120_000);
+    assert.equal(config.YTDLP_MAX_ATTEMPTS, 2);
     assert.equal(config.ENABLE_YTDLP, false);
     assert.equal(config.ALLOW_PRIVATE_DESTINATIONS, false);
     assert.equal(config.TRUST_PROXY, 1);

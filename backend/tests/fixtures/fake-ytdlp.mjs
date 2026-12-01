@@ -17,6 +17,19 @@ const args = process.argv.slice(2);
 const url = args.find((arg) => arg.startsWith('https://')) ?? '';
 const PROGRESS_PREFIX = '__MEDIADOCK_PROGRESS__';
 
+// Per-test state directory. Scenarios that must *change behaviour between invocations* (fail once,
+// then succeed) need somewhere to count; spawn() inherits process.env, so the test sets this.
+const STATE_DIR = process.env.FAKE_YTDLP_STATE_DIR ?? '';
+function recordRun(id) {
+  if (!STATE_DIR) return 1;
+  fs.mkdirSync(STATE_DIR, { recursive: true });
+  const file = path.join(STATE_DIR, 'runs.log');
+  const previous = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split('\n').filter(Boolean) : [];
+  previous.push(id);
+  fs.writeFileSync(file, `${previous.join('\n')}\n`);
+  return previous.filter((entry) => entry === id).length;
+}
+
 if (args.includes('--version')) {
   process.stdout.write('2026.11.23 (fake)\n');
   process.exit(0);
@@ -35,11 +48,38 @@ const BY_ID_SCENARIOS = {
   // Echoes the exact argv it received so tests can assert which flags we send.
   argvecho001: 'echo-argv',
   slowdump001: 'slow-dump',
+  // Retry-policy scenarios: identical to production strings, addressed by id.
+  // (extra ids → the same scenario, so independent tests never share a negative cache entry)
+  rl429once01: 'ratelimit-once',
+  rl429once02: 'ratelimit-once',
+  rl429alwys1: 'ratelimit-always',
+  rl429alwys2: 'ratelimit-always',
+  rl429alwys3: 'ratelimit-always',
+  rl429wait01: 'ratelimit-retry-after',
+  rl429wait02: 'ratelimit-retry-after',
+  netonce0001: 'network-once',
 };
 const parsedUrl = new URL(url);
 const scenario = BY_ID_SCENARIOS[parsedUrl.searchParams.get('v') ?? ''] ?? parsedUrl.searchParams.get('case') ?? parsedUrl.pathname.split('/').pop();
 
 if (args.includes('--dump-single-json')) {
+  // Every discovery invocation is recorded (when the test asked for it), so a test can assert how
+  // many engine calls one inspection actually cost.
+  const runs = recordRun(parsedUrl.searchParams.get('v') ?? scenario);
+  if (['ratelimit-once', 'ratelimit-always', 'ratelimit-retry-after', 'network-once'].includes(scenario)) {
+    if (scenario === 'ratelimit-always' || (scenario === 'ratelimit-once' && runs <= 1)) {
+      process.stderr.write('ERROR: [youtube] abc: Unable to download API page: HTTP Error 429: Too Many Requests\n');
+      process.exit(1);
+    }
+    if (scenario === 'ratelimit-retry-after') {
+      process.stderr.write('ERROR: [youtube] abc: HTTP Error 429: Too Many Requests (retry-after: 120)\n');
+      process.exit(1);
+    }
+    if (scenario === 'network-once' && runs <= 1) {
+      process.stderr.write('ERROR: [youtube] abc: Unable to download webpage: <urlopen error [Errno 101] Network is unreachable>\n');
+      process.exit(1);
+    }
+  }
   if (scenario === 'echo-argv') {
     process.stdout.write(`${JSON.stringify({ title: 'argv echo', duration: 1, id: 'argvecho001', formats: [], argv: args })}\n`);
     process.exit(0);

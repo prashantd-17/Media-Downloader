@@ -37,7 +37,7 @@ export class EngineJsonCache {
    * @param {{ signal?: AbortSignal }} [options]
    * @returns {Promise<T>}
    */
-  async get(key, load, { signal } = {}) {
+  async get(key, load, { signal } = {}, attempt = 0) {
     const hit = this.#entries.get(key);
     if (hit) {
       if (Date.now() - hit.at < hit.ttl) {
@@ -53,6 +53,16 @@ export class EngineJsonCache {
     // client disconnecting would cancel the lookup another client is waiting for.
     const inflight = this.#inflight.get(key);
     if (inflight && inflight.signal === (signal ?? null)) return inflight.promise;
+
+    // A caller with a different signal still must not start a second platform call: wait for the
+    // leader to settle, then re-read the cache (its result, or its negative entry) instead.
+    if (inflight && attempt < 1) {
+      // Wait for the leader, but stay cancellable: a client that goes away must not keep a
+      // promise (and its request slot) alive until someone else's platform call finishes.
+      await raceAbort(inflight.promise.catch(() => {}), signal);
+      if (signal?.aborted) throw signal.reason ?? abortError();
+      return this.get(key, load, { signal }, attempt + 1);
+    }
 
     const promise = (async () => {
       try {
@@ -90,6 +100,23 @@ export class EngineJsonCache {
     }
     this.#entries.set(key, { at: Date.now(), ...entry });
   }
+}
+
+/** Resolves with `promise`, or rejects with the signal's reason as soon as it aborts. */
+function raceAbort(promise, signal) {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(signal.reason ?? abortError());
+  let onAbort;
+  const aborted = new Promise((_resolve, reject) => {
+    onAbort = () => reject(signal.reason ?? abortError());
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+  // The loser of the race must never surface as an unhandled rejection.
+  aborted.catch(() => {});
+  return Promise.race([
+    promise.finally(() => signal.removeEventListener?.('abort', onAbort)),
+    aborted,
+  ]);
 }
 
 function isAbort(error) {

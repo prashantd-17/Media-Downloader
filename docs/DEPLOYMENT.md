@@ -81,7 +81,7 @@ process with a one-line reason instead of failing later mid-job. The full templa
 | `STORAGE_MIN_FREE_BYTES` | `209715200` (200 MB) | Jobs are refused when free space drops below this instead of filling the disk. |
 | `JOB_TTL_MS` | `1800000` (30 min) | How long a finished file stays downloadable before the sweeper deletes it. |
 | `MAX_JOB_DURATION_MS` | `900000` (15 min) | Hard ceiling per job; the worker aborts and cleans up after this. |
-| `JOB_CONCURRENCY` | `2` | Simultaneous jobs. Higher values multiply disk and CPU use. |
+| `JOB_CONCURRENCY` | `1` | Simultaneous jobs. **Production default is 1** on purpose: two concurrent extractions from one datacenter IP is how a soft platform rate limit becomes a hard one. Raise it only on a self-hosted box with dedicated egress. Note the in-memory queue serializes *all* jobs, not per platform. |
 | `JOB_MAX_ATTEMPTS` | `2` | Retries for transient provider failures only. |
 
 ### Enabling real downloads
@@ -137,8 +137,26 @@ yourself. That is stated rather than silently assumed.
 | `FFMPEG_THREADS` | `2` | Thread cap per FFmpeg invocation; keep it low on small instances. |
 | `ENABLE_YTDLP` | `false` | Turns on the optional stream engine. Without it the API is honest about being metadata-only. |
 | `YTDLP_PATH` | `yt-dlp` | Binary name (PATH lookup) or absolute path. Windows dev: `backend\tools\yt-dlp.exe`; Linux/Render: `/usr/local/bin/yt-dlp` or the bare name. No `.exe` is assumed. |
+| `YTDLP_EXTRACTOR_RETRIES` | `1` | Passed as `--extractor-retries`. Kept low on purpose: yt-dlp's own extractor retries hide the first failure and can consume the whole inspect budget (a single degraded call took ~34 s in production). Bounded retries belong to the API layer, which logs each attempt. |
+| `YTDLP_MAX_ATTEMPTS` | `2` | Total attempts per discovery/download call (not "retries"). Only transient, evidence-backed failures are retried (HTTP 429 / explicit throttle text / dropped connection). See §9a. |
+| `YTDLP_RETRY_BASE_MS` / `YTDLP_RETRY_MAX_MS` | `1500` / `15000` | Exponential backoff with full jitter. `Retry-After` from the platform wins when it is shorter than `YTDLP_RETRY_MAX_MS`; a longer one aborts the retry instead of retrying early. |
 | `YTDLP_JS_RUNTIMES` | `node` | JavaScript runtimes passed to `yt-dlp --js-runtimes` (comma-separated). Current yt-dlp solves YouTube's player challenges in JavaScript and enables **only `deno`** by default; without a runtime it silently degrades to a JS-less player client that often resolves **no formats at all**. `node` is always present (it runs the API), so it is the default. Set an empty value only to deliberately disable challenge solving. |
 | `AUDIO_OUTPUT_FORMATS` | `m4a,mp3` | Which audio deliverables may be offered. Entries the FFmpeg build cannot encode (no `libmp3lame`) are dropped from the catalogue instead of offered and failing. |
+
+### Discovery cache and timeouts
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `INSPECT_TIMEOUT_MS` | `45000` | Budget for one inspect stage (metadata lookup, stream discovery). Retries are fitted **inside** this budget; they can never extend a request beyond it. |
+| `INSPECT_CACHE_TTL_MS` | `120000` | How long a successful inspection is reused for the same platform + content id. Makes inspect → create job → retry cost **one** platform request instead of three. `0` disables caching. |
+| `INSPECT_CACHE_MAX_ENTRIES` | `200` | Hard cap on cached inspections (oldest evicted first). |
+
+The cache stores the *presentation* result — title, author, duration, thumbnails, and the format
+catalogue (format ids/selectors). It never stores signed media URLs, so an expired entry cannot
+hand a stale URL to a download: yt-dlp resolves the real URL when the download starts. Failures are
+never cached, so a transient platform problem is never pinned in place. The store is an interface
+(`get/set/delete/clear/size`) with a process-memory implementation, so a Redis adapter can replace it
+without touching call sites — see §10.
 
 ### Providers
 
@@ -323,6 +341,11 @@ The shipped driver is `MemoryQueue` (`backend/src/services/jobs/queue.service.js
 concurrency, cancellation via `AbortController`, graceful drain on `SIGTERM`, and recovery of
 interrupted jobs at boot (`WORKER_RESTARTED`).
 
+Concurrency defaults to **1** in production (`JOB_CONCURRENCY`) because the platform cost of parallel
+extraction from one IP is real and visible (see §9a). Above the queue, inspections are additionally
+serialized per `platform:contentId`: two callers inspecting the same video never produce two engine
+calls, while inspections of different videos are not serialized against each other.
+
 ### Scaling beyond a single instance
 
 To run more than one API replica, or to isolate the worker, you need a queue that is not in-process.
@@ -367,7 +390,8 @@ platform matrix, derived from `/api/health`.
 | CORS error in the browser | `CORS_ORIGINS` does not include the exact origin (scheme + host + port). | Add it; look for `blocked cross-origin request` in API logs. |
 | `503` from `/api/health/ready` | FFmpeg/FFprobe missing, storage below `STORAGE_MIN_FREE_BYTES`, or worker unhealthy. | `npm run doctor`; check `checks.ffmpeg`, `checks.storage`, `checks.worker` in `/api/health`. |
 | `UNSUPPORTED_CAPABILITY` on inspect | The platform has no authorized download path on this deployment (Instagram), or the engine is off. | Read `data.limitations`; enable `ENABLE_YTDLP` if that is the reason. |
-| `RATE_LIMITED` | Per-IP limit hit. | Wait a minute, or raise `RATE_LIMIT_*`. Returns `Retry-After`. |
+| `RATE_LIMITED` (429, `Retry-After` relative to *this* server) | Per-IP request limit from this API. | Wait a minute, or raise `RATE_LIMIT_*`. |
+| `RATE_LIMITED` (503, `Retry-After` from the platform) | The **platform** is throttling this server's IP. See §9a. | Wait it out. Nothing in the code can remove a platform-side IP decision. |
 | `JOB_EXPIRED` (410) | The TTL passed and the sweeper deleted the file. | Start a new job; raise `JOB_TTL_MS` if files must live longer. |
 | `WORKER_RESTARTED` | The process restarted mid-job (very common on free tiers / redeploys). | Expected; the UI reports it rather than resuming silently. |
 | `STORAGE_FULL` | Free space below the minimum reserve. | Free space in `TEMP_DIR` or lower `STORAGE_MIN_FREE_BYTES`. |
@@ -375,11 +399,81 @@ platform matrix, derived from `/api/health`.
 | `ENGINE_UNAVAILABLE` (`details.osCode` = `ENOENT`) | The engine stopped being runnable after startup: wrong `YTDLP_PATH`, a moved/replaced binary, or PATH differences between the shell that started the API and the job. | Run `<YTDLP_PATH> --version` in the *same* shell, then restart the API so the probe re-runs. |
 | `ENGINE_UNAVAILABLE` (`EPERM` / `EACCES`) | The OS refused to start the process — commonly antivirus/EDR on Windows, or a `TEMP_DIR` on a synced/network drive. | Allow the binary, or point `TEMP_DIR` at a plain local path such as `D:\mediadock-temp`. MediaDock retries once from the default directory before giving up. |
 | `ENGINE_CONFIGURATION` | `YTDLP_PATH` points at a `.cmd`/`.bat` shim, which cannot be launched without a shell (MediaDock never builds shell strings). | Point `YTDLP_PATH` at `yt-dlp.exe` (pip/scoop/standalone) instead. |
-| Inspect returns `formats: []` / `downloadable: false` and the limitation starts with `Stream discovery failed:` | The engine ran and failed. The user-facing text is the classified reason; the real cause is in the API log line `yt-dlp exited non-zero` (`exitCode`, `durationMs`, `findings`, `stderrTail`, full `argv`). | Reproduce with `npm run doctor -- --inspect <url>` in the deployed container — it prints the same diagnostics without needing a browser. |
-| `findings: ["js-runtime-missing"]` in that log line / `PROVIDER_JS_RUNTIME` | yt-dlp has no JavaScript runtime, so it cannot solve YouTube's player challenges (it warns `No supported JavaScript runtime could be found`). | Install Node/deno, or set `YTDLP_JS_RUNTIMES` to a runtime that exists. The Docker image already does this and fails the build if it cannot. |
-| `findings: ["rate-limited"]` / `PROVIDER_RATE_LIMITED` | YouTube is throttling this server's IP (datacenter IPs are common victims). | Wait and retry; nothing to fix in code. MediaDock caches the failure for ~15 s so a retry storm does not make it worse. |
-| `PROVIDER_NO_FORMATS` with no findings | The extractor genuinely resolved no streams (removed media, unsupported live format, or an engine too old for the platform). | Check the URL in a browser; upgrade yt-dlp with `pip3 install -U yt-dlp`. |
+| Inspect returns `formats: []` / `downloadable: false` | The engine ran and failed. The user-facing limitation is the classified reason; the machine-readable outcome is in `data.discovery` (`status`, `category`, `retryable`, `retryAfterSec`) and the cause is in the API log line `engine attempt failed` (`requestId`, `category`, `reason`, `httpStatus`, `retryAfterSec`, `attempt`, `maxAttempts`, `willRetry`, `retryInMs`, `durationMs`, `exitCode`, `signal`, `timedOut`, sanitized `args`, `findings`, `stderrTail`). | Reproduce with `npm run doctor -- --inspect <url>` in the deployed container — it prints the same diagnostics without needing a browser. |
+| `findings: ["js-runtime-missing"]` / `category: PLAYER_CHALLENGE_FAILED` + `reason: js-runtime` | yt-dlp has no JavaScript runtime, so it cannot solve YouTube's player challenges (it warns `No supported JavaScript runtime could be found`). | Install Node/deno, or set `YTDLP_JS_RUNTIMES` to a runtime that exists. The Docker image already does this and fails the build if it cannot. |
+| `category: RATE_LIMITED` with `httpStatus: 429` | The platform answered HTTP 429. Evidence is recorded with the failure. | Wait; consider `JOB_CONCURRENCY=1` and a larger `INSPECT_CACHE_TTL_MS`. §9a explains what cannot be fixed in code. |
+| `category: EMPTY_FORMATS` with no findings | The extractor genuinely resolved no streams (removed media, unsupported live format, or an engine too old for the platform). | Check the URL in a browser; upgrade yt-dlp with `pip3 install -U yt-dlp`. |
 | `INTERNAL_ERROR` with `details.stage` | An unexpected internal failure — the API log line `job failed` now carries `cause`, `causeName` and the first stack frames. | Read that log line; it names the failing stage and the original error. Please include it in a bug report. |
 | `STORAGE_UNAVAILABLE` right after starting a job | The job directory could not be created or measured (permissions, locked folder, antivirus, full volume). | Check `TEMP_DIR` is writable by the user running the API; the log line `job directory could not be prepared` includes the OS code and stack. |
 | Progress stalls at "polling the API" | The browser dropped the SSE stream behind a proxy. | Harmless fallback; check for proxies buffering `text/event-stream`. |
 | Blank page after deploy | Assets loaded from `/` but the app is served under a sub-path, or `config.js` is cached. | Set `<base href>` in `public/` or use `--base-href`; bust the cache with a version query. |
+
+## 9a. When the platform rate-limits your server
+
+"Stream discovery failed: the platform is temporarily rate-limiting this server" is a *platform*
+decision about the IP the API runs from, not a MediaDock feature that can be switched off. YouTube
+and Instagram aggressively throttle shared datacenter ranges — Render, Cloud Run and Fly egress
+addresses included. This section is about proving it, and about everything the code can honestly do
+around it.
+
+### 1. Prove it before believing it
+
+Every failed engine call now logs one record per attempt (`engine attempt failed`) plus a
+`request completed` line carrying the same `requestId`. A rate-limit claim is only justified by one
+of these:
+
+| Evidence | Where it appears |
+| --- | --- |
+| `httpStatus: 429` | `engine attempt failed` record, and `error.details.httpStatus` |
+| `retryAfterSec: <n>` | same record; the message shown to the user names the wait |
+| `category: RATE_LIMITED` + `reason: session-throttled` | yt-dlp's own "This content isn't available… rate-limited by YouTube" text |
+
+If the log instead shows `category: PLAYER_CHALLENGE_FAILED`, `EMPTY_FORMATS` or `NETWORK_ERROR`,
+the cause is *different* and saying "rate limited" would be wrong (and would waste an hour of waiting
+for nothing). The nine categories are listed in `backend/src/services/processing/engine-errors.js`.
+
+`/api/health` cannot answer this question: the binary, FFmpeg and the worker are all healthy while
+the platform refuses to serve the IP.
+
+Reproduce inside the deployed container without a browser:
+
+```bash
+cd backend
+npm run doctor -- --inspect "https://www.youtube.com/watch?v=<id>"
+```
+
+### 2. What the API now does about it
+
+- **One platform request per user action, not three.** A successful inspection is cached per
+  `platform:contentId` (`INSPECT_CACHE_TTL_MS`) and reused by job creation, so clicking Inspect then
+  Download does not ask the platform twice.
+- **Single-flight.** Concurrent inspections of the same media share one engine call, even when they
+  arrive with different abort signals.
+- **Serialized extraction.** `JOB_CONCURRENCY` defaults to `1` in production.
+- **Bounded, evidence-gated retries.** At most `YTDLP_MAX_ATTEMPTS` (2) attempts, only for HTTP 429 /
+  explicit throttle text / dropped connections, with `Retry-After` honoured and exponential backoff
+  plus jitter. A `Retry-After` longer than `YTDLP_RETRY_MAX_MS` cancels the retry instead of retrying
+  early. Permanent failures are never retried, so a private or DRM-protected video costs exactly one
+  attempt.
+- **No retry amplification inside yt-dlp.** `--extractor-retries` is capped at
+  `YTDLP_EXTRACTOR_RETRIES` (1) instead of yt-dlp's default, which could spend the whole 45 s budget
+  on one call and hide the first error.
+- **Failure caching, not success caching.** A failed discovery is remembered for ~15 s by the engine
+  cache, so a user hammering "retry" cannot turn a soft limit into a hard ban.
+
+### 3. What code cannot fix
+
+If the platform decides that this IP is not welcome, no amount of caching, backoff or message copy
+will change that. MediaDock deliberately does **not** ship cookie extraction, sign-in automation,
+bot-check bypassing, proxy rotation or paid scraping APIs, so the remaining options are operational:
+
+1. **Wait.** YouTube's session throttle is typically up to an hour.
+2. **Reduce real traffic.** Share one deployment between users; keep `JOB_CONCURRENCY=1`; do not
+   scrape in a loop.
+3. **Move the egress.** Self-host on a residential/business connection, or attach a dedicated static
+   egress IP to the container host. That is an infrastructure change, not a code change.
+4. **Accept a smaller feature set.** With `ENABLE_YTDLP=false` the API stays up in honest
+   metadata-only mode (`downloadable: false`, no fake formats) instead of failing requests.
+
+A deployment on a shared free-tier IP should be described as *best effort* to its users: the
+inspection will succeed whenever the platform is willing, and will say so plainly when it is not.

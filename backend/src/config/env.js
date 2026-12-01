@@ -59,7 +59,9 @@ const envSchema = z.object({
   MAX_FILE_SIZE_BYTES: int(1024, 4 * 1024 * 1024 * 1024, 512 * 1024 * 1024),
 
   // Job lifecycle
-  JOB_CONCURRENCY: int(1, 16, 2),
+  // Production default is 1: two simultaneous extractions of the same platform from one IP is how
+  // a soft rate limit becomes a hard one. Raise it only on a self-hosted box with a dedicated egress.
+  JOB_CONCURRENCY: int(1, 16, 1),
   JOB_TTL_MS: int(60_000, 24 * 60 * 60 * 1000, 30 * 60 * 1000),
   MAX_JOB_DURATION_MS: int(30_000, 60 * 60 * 1000, 15 * 60 * 1000),
   JOB_MAX_ATTEMPTS: int(1, 5, 2),
@@ -69,6 +71,10 @@ const envSchema = z.object({
   // Networking
   DOWNLOAD_TIMEOUT_MS: int(5_000, 60 * 60 * 1000, 10 * 60 * 1000),
   INSPECT_TIMEOUT_MS: int(2_000, 5 * 60 * 1000, 45_000),
+  // Inspection cache: one successful discovery per platform+contentId, reused for a short window so
+  // inspect → create-job → retry does not become three platform requests. 0 disables caching.
+  INSPECT_CACHE_TTL_MS: int(0, 15 * 60 * 1000, 120_000),
+  INSPECT_CACHE_MAX_ENTRIES: int(0, 5_000, 200),
   MAX_REDIRECTS: int(0, 10, 3),
   // Test/self-host escape hatch for LAN sources. Rejected in production.
   ALLOW_PRIVATE_DESTINATIONS: booleanish.default(false),
@@ -90,6 +96,12 @@ const envSchema = z.object({
   // player challenges in JS and only enables `deno` by default; `node` is always present here.
   // Comma-separated; set it to an empty string only to deliberately disable challenge solving.
   YTDLP_JS_RUNTIMES: z.string().default('node'),
+  // yt-dlp's own extractor retries are capped low: they hide the first failure, consume the whole
+  // request budget and make our own backoff invisible. Bounded retries live in YtDlpService.
+  YTDLP_EXTRACTOR_RETRIES: int(0, 5, 1),
+  YTDLP_MAX_ATTEMPTS: int(1, 5, 2),
+  YTDLP_RETRY_BASE_MS: int(0, 60_000, 1_500),
+  YTDLP_RETRY_MAX_MS: int(0, 120_000, 15_000),
   // Audio deliverables the catalogue may offer (filtered again by the encoders FFmpeg has).
   AUDIO_OUTPUT_FORMATS: z.string().default('m4a,mp3'),
 
@@ -185,6 +197,8 @@ export function describeConfig(config) {
     maxFileSizeBytes: config.MAX_FILE_SIZE_BYTES,
     ytdlpEnabled: config.ENABLE_YTDLP,
     ytdlpJsRuntimes: config.YTDLP_JS_RUNTIMES || '(disabled)',
+    ytdlpMaxAttempts: config.YTDLP_MAX_ATTEMPTS,
+    inspectCacheTtlMs: config.INSPECT_CACHE_TTL_MS,
     youtubeApiKey: config.YOUTUBE_API_KEY ? 'configured' : 'absent',
     instagramToken: config.INSTAGRAM_OEMBED_TOKEN ? 'configured' : 'absent',
     audioOutputs: config.AUDIO_OUTPUT_FORMATS,

@@ -129,6 +129,10 @@ if (inspectTarget) {
     console.log(`         title: ${result.title ?? '(none)'}`);
     console.log(`         metadata source: ${result.metadataSource}, duration: ${result.duration ?? '(unknown)'}`);
     console.log(`         formats: ${result.formats.length} video, ${result.audioOptions.length} audio, downloadable: ${result.downloadable}`);
+    if (result.discovery) {
+      const { status, category, retryAfterSec } = result.discovery;
+      console.log(`         discovery: ${status}${category ? ` (${category})` : ''}${retryAfterSec ? ` · retry after ${retryAfterSec}s` : ''}`);
+    }
     for (const limitation of result.limitations) console.log(`         · ${limitation}`);
     if (!result.downloadable) {
       process.exitCode = 1;

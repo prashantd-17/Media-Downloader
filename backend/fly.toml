@@ -31,6 +31,12 @@ primary_region = 'bom'
   ENABLE_YTDLP = 'true'
   YTDLP_PATH = 'yt-dlp'
   YTDLP_JS_RUNTIMES = 'node'
+  # Shared datacenter egress: one extraction at a time, reuse inspections, bounded retries.
+  # See docs/DEPLOYMENT.md §9a before raising any of these.
+  JOB_CONCURRENCY = '1'
+  INSPECT_CACHE_TTL_MS = '120000'
+  YTDLP_EXTRACTOR_RETRIES = '1'
+  YTDLP_MAX_ATTEMPTS = '2'
 
 [[mounts]]
   # Finished files are written and served from here; keep the volume larger than

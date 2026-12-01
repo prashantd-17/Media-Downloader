@@ -49,6 +49,12 @@ export function errorHandler({ logger }) {
       logger.warn('request rejected', { ...logPayload, message: appError.message });
     }
 
+    // Tell a well-behaved client exactly how long to wait, when the platform told us.
+    const retryAfterSec = Number(appError.details?.retryAfterSec);
+    if (Number.isFinite(retryAfterSec) && retryAfterSec > 0 && !res.headersSent) {
+      res.setHeader('Retry-After', String(Math.ceil(retryAfterSec)));
+    }
+
     if (res.headersSent) {
       // SSE / streaming responses cannot switch to an error envelope.
       res.end();

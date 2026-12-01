@@ -84,7 +84,7 @@ describe('engine-backed pipeline', () => {
     const url = 'https://www.youtube.com/watch?v=formatgone1';
     const { job } = await runJob(url, 'yt:137+140');
     assert.equal(job.status, 'failed');
-    assert.equal(job.error.code, 'PROVIDER_FORMAT_UNAVAILABLE');
+    assert.equal(job.error.code, 'UNSUPPORTED_CONTENT');
     assert.equal(job.output, null);
     assert.equal(job.verification, null);
   });
