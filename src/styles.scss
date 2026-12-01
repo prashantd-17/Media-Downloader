@@ -1,61 +1,81 @@
 /* =============================================================================
-   MediaDock — design tokens
-   Direction: premium editorial media engineering.
-   Graphite + warm off-white + stone + a single restrained electric orange.
-   No gradients, no glassmorphism, no decorative floating shapes.
+   MediaDock — design system
+   Direction: premium dark utility. Near-black ground, soft white ink, one
+   restrained mint accent, hairline borders, generous whitespace, quiet motion.
+   No gradients as decoration, no glassmorphism, no glowing cards.
    ========================================================================== */
 
+/* Inter, self-hosted (variable, latin subset, 48 kB). No third-party font request at runtime. */
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('/fonts/inter-latin-wght.woff2') format('woff2');
+}
+
 :root {
-  /* --- surfaces & ink (light) --- */
-  --md-bg: #f4f1ea;
-  --md-bg-deep: #ece8de;
-  --md-surface: #fbfaf6;
-  --md-surface-raised: #ffffff;
-  --md-surface-sunken: #eae6db;
-  --md-ink: #14130f;
-  --md-ink-soft: #35322b;
-  --md-muted: #6b675d;
-  --md-faint: #918c81;
-  --md-line: #d7d2c5;
-  --md-line-strong: #b9b3a3;
+  /* ---------- ground ---------- */
+  --md-bg: #08090b;
+  --md-bg-soft: #0b0d10;
+  --md-surface: #0e1114;
+  --md-surface-raised: #14181c;
+  --md-surface-sunken: #0a0c0e;
+  --md-surface-hover: #171b20;
+  --md-overlay: rgba(6, 7, 9, 0.76);
 
-  /* --- accent --- */
-  --md-accent: #d8491f;
-  --md-accent-strong: #b23a16;
-  --md-accent-soft: #f7e3da;
-  --md-accent-ink: #ffffff;
+  /* ---------- ink ---------- */
+  --md-ink: #f2f4f6;
+  --md-ink-soft: #ccd1d7;
+  --md-muted: #8d949e;
+  --md-faint: #767e8a;
 
-  /* --- status --- */
-  --md-success: #2f6b47;
-  --md-success-soft: #e2efe6;
-  --md-warning: #8a5b12;
-  --md-warning-soft: #f6ecd8;
-  --md-danger: #a52a25;
-  --md-danger-soft: #f6e2e0;
+  /* ---------- lines ---------- */
+  --md-line: rgba(255, 255, 255, 0.08);
+  --md-line-strong: rgba(255, 255, 255, 0.16);
+  --md-line-accent: rgba(58, 223, 166, 0.42);
 
-  /* --- typography --- */
-  --md-font-display: "Iowan Old Style", "Palatino Linotype", "Urw Palladio L", P052, ui-serif, Georgia, serif;
-  --md-font-body: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, "Helvetica Neue", Arial, sans-serif;
-  --md-font-mono: "SFMono-Regular", ui-monospace, "JetBrains Mono", "Roboto Mono", Menlo, Consolas, monospace;
+  /* ---------- accent: a single mint, used sparingly ---------- */
+  --md-accent: #3adfa6;
+  --md-accent-strong: #62ecbd;
+  --md-accent-press: #2bc78f;
+  --md-accent-soft: rgba(58, 223, 166, 0.12);
+  --md-accent-ink: #04140e;
 
-  --md-text-xs: 0.6875rem;
+  /* ---------- status ---------- */
+  --md-success: #3dd68c;
+  --md-success-soft: rgba(61, 214, 140, 0.12);
+  --md-warning: #f2c14e;
+  --md-warning-soft: rgba(242, 193, 78, 0.12);
+  --md-danger: #ff7f7f;
+  --md-danger-soft: rgba(255, 127, 127, 0.12);
+  --md-info: #8ab4ff;
+  --md-info-soft: rgba(138, 180, 255, 0.12);
+
+  /* ---------- typography ---------- */
+  --md-font-sans: "Inter", "Inter Variable", ui-sans-serif, system-ui, -apple-system,
+    "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --md-font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+
+  --md-text-2xs: 0.6875rem;
+  --md-text-xs: 0.75rem;
   --md-text-sm: 0.8125rem;
   --md-text-base: 0.9375rem;
   --md-text-md: 1.0625rem;
-  --md-text-lg: 1.25rem;
-  --md-text-xl: clamp(1.5rem, 1.2rem + 1vw, 2rem);
-  --md-text-2xl: clamp(2rem, 1.4rem + 2.4vw, 3.25rem);
-  --md-text-3xl: clamp(2.75rem, 1.6rem + 4.6vw, 5.25rem);
+  --md-text-lg: 1.3125rem;
+  --md-text-xl: clamp(1.5rem, 1.25rem + 0.9vw, 1.875rem);
+  --md-text-2xl: clamp(1.875rem, 1.4rem + 1.8vw, 2.75rem);
+  --md-text-3xl: clamp(2.375rem, 1.65rem + 2.9vw, 3.75rem);
 
-  --md-leading-tight: 1.04;
-  --md-leading-snug: 1.25;
-  --md-leading-normal: 1.6;
+  --md-leading-tight: 1.08;
+  --md-leading-snug: 1.35;
+  --md-leading-normal: 1.62;
 
-  --md-tracking-tight: -0.02em;
-  --md-tracking-wide: 0.06em;
-  --md-tracking-wider: 0.14em;
+  --md-tracking-tight: -0.022em;
+  --md-tracking-wide: 0.08em;
+  --md-tracking-wider: 0.16em;
 
-  /* --- spacing (4px base) --- */
+  /* ---------- spacing (4px base) ---------- */
   --md-space-1: 0.25rem;
   --md-space-2: 0.5rem;
   --md-space-3: 0.75rem;
@@ -67,62 +87,75 @@
   --md-space-9: 6rem;
   --md-space-10: 8rem;
 
-  /* --- structure --- */
-  --md-radius-xs: 2px;
-  --md-radius-sm: 3px;
-  --md-radius-md: 4px;
-  --md-page-max: 1220px;
-  --md-page-pad: clamp(1.25rem, 4vw, 3.5rem);
-  --md-border: 1px solid var(--md-line);
-  --md-border-strong: 1px solid var(--md-line-strong);
+  /* ---------- structure ---------- */
+  --md-radius-xs: 6px;
+  --md-radius-sm: 10px;
+  --md-radius-md: 14px;
+  --md-radius-lg: 20px;
+  --md-radius-xl: 28px;
+  --md-radius-pill: 999px;
+  --md-page-max: 1120px;
+  --md-page-pad: clamp(1.15rem, 4vw, 2.5rem);
+  --md-header-h: 64px;
 
-  /* --- elevation: hairline shadows only --- */
-  --md-elevation-1: 0 1px 0 rgba(20, 19, 15, 0.04);
-  --md-elevation-2: 0 10px 30px -24px rgba(20, 19, 15, 0.55);
-  --md-elevation-3: 0 24px 60px -32px rgba(20, 19, 15, 0.45);
+  /* ---------- elevation ---------- */
+  --md-shadow-1: 0 1px 2px rgba(0, 0, 0, 0.45);
+  --md-shadow-2: 0 18px 40px -30px rgba(0, 0, 0, 0.95);
+  --md-shadow-3: 0 40px 90px -48px rgba(0, 0, 0, 1);
+  --md-ring: 0 0 0 3px rgba(58, 223, 166, 0.32);
 
-  /* --- motion --- */
+  /* ---------- motion ---------- */
   --md-ease: cubic-bezier(0.22, 0.61, 0.36, 1);
-  --md-duration-fast: 120ms;
-  --md-duration: 200ms;
-  --md-duration-slow: 320ms;
+  --md-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --md-duration-fast: 130ms;
+  --md-duration: 210ms;
+  --md-duration-slow: 340ms;
 
   --md-focus-ring: 0 0 0 2px var(--md-bg), 0 0 0 4px var(--md-accent);
 
-  color-scheme: light;
+  color-scheme: dark;
 }
 
-/* --- dark theme: graphite ground, warm ink --- */
-:root[data-theme='dark'] {
-  --md-bg: #12110d;
-  --md-bg-deep: #0d0c09;
-  --md-surface: #191814;
-  --md-surface-raised: #201f19;
-  --md-surface-sunken: #100f0c;
-  --md-ink: #f2efe6;
-  --md-ink-soft: #d6d1c4;
-  --md-muted: #9b9587;
-  --md-faint: #6f6a5e;
-  --md-line: #2c2a23;
-  --md-line-strong: #403d33;
+/* ---------- light theme: same geometry, calmer ink ---------- */
+:root[data-theme='light'] {
+  --md-bg: #fbfbfc;
+  --md-bg-soft: #f5f6f8;
+  --md-surface: #ffffff;
+  --md-surface-raised: #ffffff;
+  --md-surface-sunken: #f1f2f4;
+  --md-surface-hover: #f6f7f9;
+  --md-overlay: rgba(255, 255, 255, 0.8);
 
-  --md-accent: #f2612b;
-  --md-accent-strong: #ff7a45;
-  --md-accent-soft: #2b1a12;
-  --md-accent-ink: #17140f;
+  --md-ink: #0b0f10;
+  --md-ink-soft: #33393f;
+  --md-muted: #626a73;
+  --md-faint: #6f7883;
 
-  --md-success: #7fb894;
-  --md-success-soft: #16241b;
-  --md-warning: #d8a961;
-  --md-warning-soft: #251e12;
-  --md-danger: #e5817a;
-  --md-danger-soft: #251514;
+  --md-line: rgba(11, 15, 16, 0.09);
+  --md-line-strong: rgba(11, 15, 16, 0.18);
+  --md-line-accent: rgba(12, 148, 105, 0.38);
 
-  --md-elevation-1: 0 1px 0 rgba(0, 0, 0, 0.4);
-  --md-elevation-2: 0 12px 30px -24px rgba(0, 0, 0, 0.9);
-  --md-elevation-3: 0 30px 60px -34px rgba(0, 0, 0, 0.85);
+  --md-accent: #0f9d6e;
+  --md-accent-strong: #0b8a60;
+  --md-accent-press: #097653;
+  --md-accent-soft: rgba(15, 157, 110, 0.1);
+  --md-accent-ink: #ffffff;
 
-  color-scheme: dark;
+  --md-success: #0f8a5f;
+  --md-success-soft: rgba(15, 138, 95, 0.1);
+  --md-warning: #96650a;
+  --md-warning-soft: rgba(150, 101, 10, 0.1);
+  --md-danger: #c0392f;
+  --md-danger-soft: rgba(192, 57, 47, 0.09);
+  --md-info: #2b62c4;
+  --md-info-soft: rgba(43, 98, 196, 0.09);
+
+  --md-shadow-1: 0 1px 2px rgba(11, 15, 16, 0.06);
+  --md-shadow-2: 0 18px 40px -32px rgba(11, 15, 16, 0.35);
+  --md-shadow-3: 0 40px 90px -50px rgba(11, 15, 16, 0.4);
+  --md-ring: 0 0 0 3px rgba(15, 157, 110, 0.22);
+
+  color-scheme: light;
 }
 
 /* ============================== base ============================== */
@@ -136,17 +169,19 @@
 html {
   -webkit-text-size-adjust: 100%;
   scroll-behavior: smooth;
-  scroll-padding-top: 6rem;
+  scroll-padding-top: calc(var(--md-header-h) + 1.5rem);
 }
 
 body {
   margin: 0;
   background: var(--md-bg);
   color: var(--md-ink);
-  font-family: var(--md-font-body);
+  font-family: var(--md-font-sans);
   font-size: var(--md-text-base);
   line-height: var(--md-leading-normal);
+  font-feature-settings: "cv02" 1, "cv03" 1, "cv04" 1, "cv11" 1;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
   transition: background-color var(--md-duration) var(--md-ease), color var(--md-duration) var(--md-ease);
 }
@@ -156,10 +191,11 @@ h2,
 h3,
 h4 {
   margin: 0;
-  font-family: var(--md-font-display);
-  font-weight: 500;
+  font-family: var(--md-font-sans);
+  font-weight: 600;
   letter-spacing: var(--md-tracking-tight);
   line-height: var(--md-leading-tight);
+  color: var(--md-ink);
   text-wrap: balance;
 }
 
@@ -185,6 +221,11 @@ button {
 input {
   font: inherit;
   color: inherit;
+}
+
+img {
+  display: block;
+  max-width: 100%;
 }
 
 ul,
@@ -218,7 +259,7 @@ ol {
   }
 }
 
-/* ============================ primitives ============================ */
+/* ============================ layout ============================ */
 
 .md-page {
   width: 100%;
@@ -227,9 +268,33 @@ ol {
   padding-inline: var(--md-page-pad);
 }
 
+.md-section {
+  padding-block: clamp(3rem, 6vw, 5rem);
+}
+
+.md-section__head {
+  display: grid;
+  gap: var(--md-space-3);
+  max-width: 52ch;
+  margin-bottom: var(--md-space-6);
+}
+
+.md-section__title {
+  font-size: var(--md-text-xl);
+}
+
+.md-section__lede {
+  color: var(--md-muted);
+  font-size: var(--md-text-md);
+  line-height: 1.6;
+}
+
 .md-eyebrow {
-  font-family: var(--md-font-mono);
-  font-size: var(--md-text-xs);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: var(--md-text-2xs);
+  font-weight: 600;
   letter-spacing: var(--md-tracking-wider);
   text-transform: uppercase;
   color: var(--md-muted);
@@ -238,7 +303,7 @@ ol {
 .md-mono {
   font-family: var(--md-font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: var(--md-text-sm);
+  font-size: var(--md-text-xs);
   letter-spacing: 0.01em;
 }
 
@@ -249,99 +314,169 @@ ol {
   margin: 0;
 }
 
-.md-button {
+/* ============================ buttons ============================ */
+
+.md-btn {
+  --md-btn-h: 44px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: var(--md-space-2);
-  padding: 0.7rem 1.15rem;
-  border-radius: var(--md-radius-sm);
+  gap: 0.5rem;
+  min-height: var(--md-btn-h);
+  padding: 0 var(--md-space-5);
   border: 1px solid transparent;
-  background: var(--md-ink);
-  color: var(--md-bg);
+  border-radius: var(--md-radius-pill);
+  background: var(--md-surface-raised);
+  color: var(--md-ink);
   font-size: var(--md-text-sm);
   font-weight: 600;
-  letter-spacing: 0.01em;
+  letter-spacing: 0.005em;
+  white-space: nowrap;
   transition: background-color var(--md-duration) var(--md-ease),
-    color var(--md-duration) var(--md-ease),
     border-color var(--md-duration) var(--md-ease),
+    color var(--md-duration) var(--md-ease),
+    box-shadow var(--md-duration) var(--md-ease),
     transform var(--md-duration-fast) var(--md-ease);
 }
 
-.md-button:hover:not(:disabled) {
-  background: var(--md-ink-soft);
+.md-btn:hover:not(:disabled) {
+  background: var(--md-surface-hover);
 }
 
-.md-button:active:not(:disabled) {
+.md-btn:active:not(:disabled) {
   transform: translateY(1px);
 }
 
-.md-button:disabled {
+.md-btn:disabled {
   cursor: not-allowed;
   opacity: 0.45;
 }
 
-.md-button--accent {
+.md-btn--primary {
   background: var(--md-accent);
   color: var(--md-accent-ink);
+  border-color: transparent;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.12) inset;
 }
 
-.md-button--accent:hover:not(:disabled) {
+.md-btn--primary:hover:not(:disabled) {
   background: var(--md-accent-strong);
 }
 
-.md-button--ghost {
+.md-btn--primary:active:not(:disabled) {
+  background: var(--md-accent-press);
+}
+
+.md-btn--secondary {
   background: transparent;
-  color: var(--md-ink);
   border-color: var(--md-line-strong);
+  color: var(--md-ink);
 }
 
-.md-button--ghost:hover:not(:disabled) {
-  background: var(--md-surface-sunken);
-  border-color: var(--md-ink);
+.md-btn--secondary:hover:not(:disabled) {
+  background: var(--md-surface-hover);
+  border-color: var(--md-muted);
 }
 
-.md-button--quiet {
+.md-btn--quiet {
   background: transparent;
   color: var(--md-muted);
-  border-color: transparent;
-  padding-inline: 0.5rem;
+  padding-inline: var(--md-space-3);
 }
 
-.md-button--quiet:hover:not(:disabled) {
+.md-btn--quiet:hover:not(:disabled) {
   color: var(--md-ink);
-  background: transparent;
+  background: var(--md-surface-hover);
 }
 
-.md-tag {
+.md-btn--danger {
+  background: transparent;
+  border-color: rgba(255, 127, 127, 0.36);
+  color: var(--md-danger);
+}
+
+.md-btn--danger:hover:not(:disabled) {
+  background: var(--md-danger-soft);
+  border-color: var(--md-danger);
+}
+
+.md-btn--lg {
+  --md-btn-h: 52px;
+  font-size: var(--md-text-base);
+  padding-inline: var(--md-space-6);
+}
+
+.md-btn--block {
+  width: 100%;
+}
+
+.md-icon-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: var(--md-radius-pill);
+  border: 1px solid transparent;
+  color: var(--md-muted);
+  transition: color var(--md-duration) var(--md-ease), background-color var(--md-duration) var(--md-ease),
+    border-color var(--md-duration) var(--md-ease);
+}
+
+.md-icon-btn:hover {
+  color: var(--md-ink);
+  background: var(--md-surface-hover);
+  border-color: var(--md-line);
+}
+
+/* ============================ surfaces ============================ */
+
+.md-card {
+  background: var(--md-surface);
+  border: 1px solid var(--md-line);
+  border-radius: var(--md-radius-lg);
+  box-shadow: var(--md-shadow-2);
+}
+
+.md-chip {
   display: inline-flex;
   align-items: center;
-  gap: 0.35rem;
-  padding: 0.15rem 0.45rem;
-  border: 1px solid var(--md-line-strong);
-  border-radius: var(--md-radius-xs);
-  font-family: var(--md-font-mono);
-  font-size: var(--md-text-xs);
-  letter-spacing: var(--md-tracking-wide);
-  text-transform: uppercase;
+  gap: 0.375rem;
+  padding: 0.25rem 0.625rem;
+  border-radius: var(--md-radius-pill);
+  border: 1px solid var(--md-line);
+  background: var(--md-surface-raised);
   color: var(--md-muted);
+  font-size: var(--md-text-xs);
+  font-weight: 500;
+  line-height: 1.5;
   white-space: nowrap;
 }
 
-.md-tag--accent {
-  border-color: var(--md-accent);
+.md-chip--accent {
+  border-color: var(--md-line-accent);
+  background: var(--md-accent-soft);
   color: var(--md-accent);
 }
 
-.md-tag--success {
-  border-color: var(--md-success);
+.md-chip--success {
+  border-color: rgba(61, 214, 140, 0.36);
+  background: var(--md-success-soft);
   color: var(--md-success);
 }
 
-.md-tag--warning {
-  border-color: var(--md-warning);
+.md-chip--warning {
+  border-color: rgba(242, 193, 78, 0.34);
+  background: var(--md-warning-soft);
   color: var(--md-warning);
 }
+
+.md-chip--danger {
+  border-color: rgba(255, 127, 127, 0.34);
+  background: var(--md-danger-soft);
+  color: var(--md-danger);
+}
+
+/* ============================ a11y ============================ */
 
 .md-sr-only {
   position: absolute;
@@ -359,11 +494,13 @@ ol {
   position: absolute;
   left: var(--md-space-4);
   top: -4rem;
-  z-index: 100;
+  z-index: 120;
   padding: 0.6rem 1rem;
   background: var(--md-ink);
   color: var(--md-bg);
   border-radius: var(--md-radius-sm);
+  font-size: var(--md-text-sm);
+  font-weight: 600;
   transition: top var(--md-duration) var(--md-ease);
 }
 
@@ -371,12 +508,13 @@ ol {
   top: var(--md-space-4);
 }
 
-/* Skeleton shimmer used while metadata is in flight. */
+/* ============================ loaders ============================ */
+
 .md-skeleton {
   position: relative;
   overflow: hidden;
   background: var(--md-surface-sunken);
-  border-radius: var(--md-radius-xs);
+  border-radius: var(--md-radius-sm);
 }
 
 .md-skeleton::after {
@@ -384,8 +522,8 @@ ol {
   position: absolute;
   inset: 0;
   transform: translateX(-100%);
-  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.28), transparent);
-  animation: md-shimmer 1.4s var(--md-ease) infinite;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.06), transparent);
+  animation: md-shimmer 1.5s var(--md-ease) infinite;
 }
 
 @keyframes md-shimmer {
@@ -394,8 +532,21 @@ ol {
   }
 }
 
+.md-spin {
+  animation: md-rotate 0.9s linear infinite;
+}
+
+@keyframes md-rotate {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .md-skeleton::after {
+    animation: none;
+  }
+  .md-spin {
     animation: none;
   }
 }

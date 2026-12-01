@@ -1,4 +1,15 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, input, output, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  ElementRef,
+  computed,
+  inject,
+  input,
+  output,
+  signal,
+  viewChild,
+} from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { IconComponent } from '../../shared/components/icon/icon.component';
@@ -7,8 +18,10 @@ import { NotificationService } from '../../core/services/notification.service';
 import { PlatformId } from '../../models/media.model';
 
 /**
- * The URL entry point: reactive form, clipboard paste, instant platform identification and
- * inline validation. All network work is delegated to the parent via `inspectUrl`.
+ * The URL field — the most important control on the page.
+ *
+ * Everything about the network lives in the parent (`inspectUrl`); this component only handles the
+ * value, instant platform recognition, clipboard paste and inline validation.
  */
 @Component({
   selector: 'md-media-inspector',
@@ -22,6 +35,8 @@ export class MediaInspectorComponent {
   private readonly notifications = inject(NotificationService);
   private readonly destroyRef = inject(DestroyRef);
 
+  private readonly inputRef = viewChild<ElementRef<HTMLInputElement>>('urlInput');
+
   readonly loading = input(false);
   readonly serverError = input<string | null>(null);
 
@@ -30,11 +45,7 @@ export class MediaInspectorComponent {
   readonly form = new FormGroup({
     url: new FormControl('', {
       nonNullable: true,
-      validators: [
-        Validators.required,
-        Validators.maxLength(2048),
-        Validators.pattern(/^https?:\/\/\S+$/i),
-      ],
+      validators: [Validators.required, Validators.maxLength(2048), Validators.pattern(/^https?:\/\/\S+$/i)],
     }),
   });
 
@@ -44,13 +55,13 @@ export class MediaInspectorComponent {
   readonly supportedPlatforms = computed(() => this.platformService.providers());
 
   readonly urlControl = this.form.controls.url;
+  readonly hasValue = signal(false);
 
   constructor() {
-    // Live platform identification while typing. Driven by the control's value stream rather than
-    // an effect: the control value is not a signal, so an effect would never re-run.
-    this.urlControl.valueChanges
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe((value) => this.detected.set(this.platformService.detect(value)));
+    this.urlControl.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((value) => {
+      this.detected.set(this.platformService.detect(value));
+      this.hasValue.set(value.trim().length > 0);
+    });
   }
 
   get showRequiredError(): boolean {
@@ -90,16 +101,15 @@ export class MediaInspectorComponent {
     try {
       const text = await navigator.clipboard?.readText?.();
       if (!text) {
-        this.notifications.warning('Your clipboard is empty.', 'Copy a media link first.');
+        this.notifications.warning('Your clipboard is empty', 'Copy a video link first, then try again.');
         return;
       }
       this.urlControl.setValue(text.trim());
       this.urlControl.markAsDirty();
-      this.notifications.info('Link pasted from clipboard.');
       if (!this.loading() && this.urlControl.valid) this.submit();
     } catch {
       this.notifications.warning(
-        'Clipboard access was blocked by the browser.',
+        'Clipboard access was blocked',
         'Paste the link with Ctrl/Cmd + V instead.',
       );
     } finally {
@@ -111,6 +121,13 @@ export class MediaInspectorComponent {
     this.form.reset({ url: '' });
     this.submitted.set(false);
     this.detected.set(null);
+    this.hasValue.set(false);
     this.urlControl.markAsUntouched();
+  }
+
+  focus(): void {
+    const element = this.inputRef()?.nativeElement;
+    element?.focus();
+    element?.select();
   }
 }

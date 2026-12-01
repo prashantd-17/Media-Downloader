@@ -23,6 +23,10 @@ backend/tests/.tmp/
 .env.*
 !.env.example
 
+# ---- deliverables ----
+MediaDock-UI-Redesign.zip
+*.zip
+
 # ---- editors / OS ----
 .idea/
 .project

@@ -1,9 +1,9 @@
 import { ChangeDetectionStrategy, Component, computed, input, signal } from '@angular/core';
 import { IconComponent } from '../../shared/components/icon/icon.component';
 import { MediaInspection } from '../../models/media.model';
-import { formatBytes, formatDuration, sizeLabel } from '../../shared/format';
+import { formatDuration } from '../../shared/format';
 
-/** Metadata panel: only fields the backend actually returned are shown. */
+/** What the link actually is: thumbnail, title, creator and length. Nothing technical. */
 @Component({
   selector: 'md-media-preview',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -15,32 +15,17 @@ export class MediaPreviewComponent {
   readonly inspection = input.required<MediaInspection>();
 
   readonly thumbnailFailed = signal(false);
-  readonly showLimitations = signal(false);
 
   readonly hasThumbnail = computed(() => Boolean(this.inspection().thumbnail) && !this.thumbnailFailed());
-  readonly layout = computed(() => this.inspection().platform === 'instagram' ? 'portrait' : 'landscape');
-  readonly kindLabel = computed(() => {
-    const kind = this.inspection().kind;
-    return kind.charAt(0).toUpperCase() + kind.slice(1);
-  });
-  readonly estimatedLargest = computed(() => {
-    const all = [...this.inspection().formats, ...this.inspection().audioOptions];
-    const largest = all.reduce<number | null>((max, format) => {
-      if (format.fileSizeBytes === null) return max;
-      return max === null ? format.fileSizeBytes : Math.max(max, format.fileSizeBytes);
-    }, null);
-    return largest;
-  });
+  readonly layout = computed(() => (this.inspection().platform === 'instagram' ? 'portrait' : 'landscape'));
+  readonly kindLabel = computed(() => (this.inspection().kind === 'audio' ? 'Audio' : 'Video'));
+  readonly blockedReason = computed(
+    () => this.inspection().limitations[0] || 'This post does not include a downloadable video.',
+  );
 
   duration = formatDuration;
-  bytes = formatBytes;
-  size = sizeLabel;
 
   onThumbnailError(): void {
     this.thumbnailFailed.set(true);
-  }
-
-  toggleLimitations(): void {
-    this.showLimitations.update((open) => !open);
   }
 }

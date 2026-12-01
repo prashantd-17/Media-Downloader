@@ -5,7 +5,7 @@ and let a server-side pipeline download, mux and verify it — with live progres
 automatic cleanup.
 
 <p align="center">
-  <em>Your media. Your format. Your control.</em>
+  <em>Your videos. Ready to save.</em>
 </p>
 
 MediaDock is deliberately boring about what it cannot do. It does not bypass DRM, paywalls, logins or
@@ -26,7 +26,7 @@ inspection tool that tells you downloads are switched off instead of failing lat
 | API | Node 20+, Express 5, Zod validation, structured JSON logging, `express-rate-limit`, SSRF guard, per-job hashed capability tokens. |
 | Media | FFmpeg / FFprobe (`@ffmpeg-installer` + `@ffprobe-installer`, system install supported), optional `yt-dlp` stream engine, and a codec/container decision layer (`media-plan`) that never relies on `-strict -2`. |
 | Jobs | In-process queue with bounded concurrency, `AbortController` cancellation, heartbeats, timeouts, TTL sweeper, crash recovery. |
-| Tests | `node:test` (285 backend unit + integration) and Vitest + Angular TestBed (170 tests). |
+| Tests | `node:test` (293 backend unit + integration) and Vitest + Angular TestBed (157 tests). |
 
 ```
 browser ──HTTP──► Angular SPA ──/api──► Express API ──► provider adapter ──► ffmpeg/ffprobe ──► temp dir
@@ -101,7 +101,7 @@ Every response is `{ success, data }` or `{ success, error: { code, message, det
 | Cancellation, TTL expiry, orphan cleanup, crash recovery | ✅ | Integration suites; `WORKER_RESTARTED`, `JOB_EXPIRED` |
 | Range requests / 206 for players | ✅ | Integration test asserts `Content-Range` |
 | Rate limiting, structured errors, request ids | ✅ | Contract suite |
-| Responsive premium UI, dark/light, a11y landmarks | ✅ | 163 component/service specs in jsdom |
+| Responsive premium UI, dark/light, a11y landmarks | ✅ | 157 component/service specs in jsdom |
 | Docker images + Render blueprint | ✅ authored | Not exercised on a cloud registry — see `docs/DEPLOYMENT.md` |
 | Redis/BullMQ queue, multi-replica scale-out | ⛔ not implemented | Documented as the scale-out path; single instance by design |
 | Real YouTube / Instagram stream download | ⚠️ unverified | Code paths tested end to end with a fake engine and local fixtures; this environment cannot reach the platforms |
@@ -115,6 +115,13 @@ exercised here · ⛔ intentionally absent.
 ## Bugs fixed in this pass
 
 Three real defects were reported and repaired at the root — not patched over.
+
+### 0. The whole interface, rebuilt around one question: “how do I save this video?”
+
+The previous UI explained the pipeline instead of doing the job: engine state, capability matrices,
+a field-reference table and format codes were all on the first screen. The interface now follows one
+path — paste → preview → choose → download — and every machine detail moved behind language people
+already understand. `docs/UI.md` describes the system; nothing about the API contract changed.
 
 ### 1. `yt:270+bestaudio` failed with `FFMPEG_FAILED` (~60 %)
 
@@ -193,6 +200,7 @@ people who made the media.
 backend/           Express API, providers, pipeline, job queue, tests
 src/app/           Angular app: core (services), shared (UI primitives), features (screens)
 src/styles.scss    Design tokens — the single source of the visual language
-docs/              AUDIT.md (rebuild rationale), API.md, DEPLOYMENT.md, COMPLETION-REPORT.md
+public/fonts/      Self-hosted Inter (variable, latin subset) — no third-party font request
+docs/              UI.md (design system), AUDIT.md (rebuild rationale), API.md, DEPLOYMENT.md, COMPLETION-REPORT.md
 docker/            nginx config + runtime config entrypoint
 ```

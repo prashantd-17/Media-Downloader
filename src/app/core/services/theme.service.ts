@@ -5,8 +5,9 @@ export type ThemeName = 'light' | 'dark';
 const STORAGE_KEY = 'mediadock.theme';
 
 /**
- * Theme state persisted to localStorage, defaulting to the operating-system preference.
- * Applied as `data-theme` on <html> so every design token swaps at once.
+ * Theme state persisted to localStorage. MediaDock is dark-first, so dark is the default for a
+ * first visit; a stored choice always wins. Applied as `data-theme` on <html> so every design
+ * token swaps at once.
  */
 @Injectable({ providedIn: 'root' })
 export class ThemeService {
@@ -40,16 +41,13 @@ export class ThemeService {
     } catch {
       /* ignore */
     }
-    const prefersDark = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-      ? window.matchMedia('(prefers-color-scheme: dark)').matches
-      : false;
-    return prefersDark ? 'dark' : 'light';
+    return 'dark';
   }
 
   private apply(theme: ThemeName): void {
     const root = this.document.documentElement;
     root.setAttribute('data-theme', theme);
     const meta = this.document.querySelector('meta[name="theme-color"]');
-    meta?.setAttribute('content', theme === 'dark' ? '#12110d' : '#f4f1ea');
+    meta?.setAttribute('content', theme === 'dark' ? '#08090b' : '#fbfbfc');
   }
 }

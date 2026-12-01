@@ -1,14 +1,25 @@
 import { ChangeDetectionStrategy, Component, computed, effect, input, output, signal } from '@angular/core';
 import { IconComponent } from '../../shared/components/icon/icon.component';
 import { MediaInspection } from '../../models/media.model';
-import { FormatKind, MediaFormat } from '../../models/format.model';
-import { audioAvailabilityLabel, formatBadges, formatTechnicalDetails, formatTitle, sizeLabel } from '../../shared/format';
+import { MediaFormat } from '../../models/format.model';
+import {
+  formatCtaLabel,
+  formatOptionSubtitle,
+  formatQuality,
+  formatSizeText,
+  formatSummaryLine,
+  formatUnavailableReason,
+} from '../../shared/format';
 
 type Tab = 'video' | 'audio';
 
 /**
- * Format chooser. It renders exactly the rows the backend reported and refuses to select anything
- * the server marked as not downloadable — there is no client-side quality ladder.
+ * Format chooser.
+ *
+ * It renders exactly the options the server reported — there is no client-side quality ladder, no
+ * invented resolution and no size that the source did not provide. Selection is a real radio group:
+ * whole cards are clickable, arrow keys move between them, and options the server marked as
+ * unavailable are shown but cannot be chosen.
  */
 @Component({
   selector: 'md-format-selector',
@@ -21,7 +32,6 @@ export class FormatSelectorComponent {
   readonly inspection = input.required<MediaInspection>();
   readonly preparing = input(false);
 
-  readonly formatSelected = output<MediaFormat>();
   readonly prepare = output<MediaFormat>();
 
   readonly activeTab = signal<Tab>('video');
@@ -36,10 +46,19 @@ export class FormatSelectorComponent {
     return all.find((format) => format.id === this.selectedId()) ?? null;
   });
 
-  readonly canPrepare = computed(() => {
+  readonly canPrepare = computed(() => Boolean(this.selected()?.downloadable) && this.inspection().capabilities.canCreateJob);
+
+  readonly summaryLine = computed(() => {
     const format = this.selected();
-    return Boolean(format?.downloadable) && this.inspection().capabilities.canCreateJob;
+    return format ? formatSummaryLine(format) : 'Choose an option to continue.';
   });
+
+  readonly ctaLabel = computed(() => {
+    const format = this.selected();
+    return format ? formatCtaLabel(format) : 'Download';
+  });
+
+  readonly preparedLabel = computed(() => (this.preparing() ? 'Starting…' : this.ctaLabel()));
 
   readonly prepareBlockedReason = computed(() => {
     const inspection = this.inspection();
@@ -47,7 +66,7 @@ export class FormatSelectorComponent {
       return `Downloads from ${inspection.platformLabel} are switched off on this server right now.`;
     }
     if (!this.selected()) return 'Choose a format above to continue.';
-    if (!this.selected()?.downloadable) return 'That option is beyond what this server can handle.';
+    if (!this.selected()?.downloadable) return 'That option is too large for this server.';
     return null;
   });
 
@@ -66,41 +85,76 @@ export class FormatSelectorComponent {
       this.select(firstAudio);
       return;
     }
-    if (inspection.audioOptions.length > 0) this.activeTab.set('audio');
+    if (inspection.audioOptions.length > 0 && inspection.formats.length === 0) this.activeTab.set('audio');
   });
-
-  tabFor(kind: FormatKind): Tab {
-    return kind === 'audio' ? 'audio' : 'video';
-  }
 
   setTab(tab: Tab): void {
     this.activeTab.set(tab);
+    // Keep a valid selection when switching: prefer the first available option in the new tab.
+    const current = this.selected();
+    const inTab = this.visibleFormats();
+    if (current && inTab.some((format) => format.id === current.id)) return;
+    const firstAvailable = inTab.find((format) => format.downloadable);
+    if (firstAvailable) this.select(firstAvailable);
   }
 
   select(format: MediaFormat): void {
     if (!format.downloadable) return;
     this.selectedId.set(format.id);
-    this.formatSelected.emit(format);
   }
 
   onPrepare(): void {
     const format = this.selected();
-    if (format && this.canPrepare()) this.prepare.emit(format);
+    if (format && this.canPrepare() && !this.preparing()) this.prepare.emit(format);
   }
 
-  size = sizeLabel;
-  title = formatTitle;
-  badges = formatBadges;
-  technical = formatTechnicalDetails;
-  audioLabel = audioAvailabilityLabel;
+  /** Left/right arrows move between the two tabs, as in any tab list. */
+  onTabKeydown(event: KeyboardEvent): void {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    const next: Tab = event.key === 'ArrowLeft' || event.key === 'Home' ? 'video' : 'audio';
+    this.setTab(next);
+    const target = (event.currentTarget as HTMLElement).parentElement?.querySelector<HTMLElement>(
+      next === 'video' ? '[data-testid="tab-video"]' : '[data-testid="tab-audio"]',
+    );
+    target?.focus();
+  }
 
-  trackById = (_index: number, format: MediaFormat): string => format.id;
+  /** Arrow keys move through the options like a native radio group. */
+  onKeydown(event: KeyboardEvent, index: number): void {
+    const formats = this.visibleFormats();
+    if (formats.length === 0) return;
+    let next = -1;
+    if (event.key === 'ArrowDown' || event.key === 'ArrowRight') next = (index + 1) % formats.length;
+    else if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') next = (index - 1 + formats.length) % formats.length;
+    else if (event.key === 'Home') next = 0;
+    else if (event.key === 'End') next = formats.length - 1;
+    if (next < 0) return;
+
+    event.preventDefault();
+    // Skip options that cannot be chosen so focus never lands on a dead card.
+    for (let step = 0; step < formats.length; step += 1) {
+      const candidate = formats[(next + step) % formats.length];
+      if (candidate.downloadable) {
+        this.select(candidate);
+        const node = (event.currentTarget as HTMLElement).parentElement?.querySelector<HTMLElement>(
+          `[data-format-id="${candidate.id}"]`,
+        );
+        node?.focus();
+        return;
+      }
+    }
+  }
+
+  quality = formatQuality;
+  subtitle = formatOptionSubtitle;
+  size = formatSizeText;
+  unavailable = formatUnavailableReason;
 
   ariaLabel(format: MediaFormat): string {
-    const parts = [this.title(format)];
-    if (format.fileSizeBytes !== null) parts.push(this.size(format));
-    if (format.fileSizeIsEstimate) parts.push('approximate size');
-    if (!format.downloadable) parts.push('not available on this server');
+    const parts = [formatQuality(format), formatOptionSubtitle(format), formatSizeText(format)];
+    const reason = formatUnavailableReason(format);
+    if (reason) parts.push(reason);
     return parts.join(', ');
   }
 }

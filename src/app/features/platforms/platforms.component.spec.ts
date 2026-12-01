@@ -34,60 +34,54 @@ describe('PlatformsComponent', () => {
     return fixture.nativeElement;
   }
 
-  it('derives every capability badge from the health report', () => {
+  it('describes a platform by what it can actually do', () => {
     const element = detect();
     const youtube = element.querySelector('[data-testid="platform-youtube"]');
+
     expect(youtube?.getAttribute('data-state')).toBe('ready');
-    expect(youtube?.textContent).toContain('downloads ready');
-    expect(youtube?.textContent).toContain('Media details');
-    expect(youtube?.textContent).toContain('Downloading');
+    expect(youtube?.textContent).toContain('Downloads on');
+    expect(youtube?.textContent).toContain('Video with sound');
+    expect(youtube?.textContent).toContain('Audio only');
   });
 
-  it('reports Instagram as metadata-only with the honest reason', () => {
+  it('says a platform is read-only instead of pretending it can download', () => {
     platform.setHealth(healthReport({ providers: [capabilities(), instagram] }));
     const element = detect();
     const card = element.querySelector('[data-testid="platform-instagram"]');
 
-    expect(card?.getAttribute('data-state')).toBe('metadata-only');
-    expect(card?.textContent).toContain('descriptions only');
-    expect(card?.textContent).toContain('Format options not available');
-    expect(card?.textContent).toContain('Downloading not available');
+    expect(card?.getAttribute('data-state')).toBe('limited');
+    expect(card?.textContent).toContain('Viewing only');
     expect(card?.textContent).toContain('Downloads are switched off on this server');
   });
 
-  it('does not advertise a capability the backend reports as disabled', () => {
+  it('never advertises a capability the backend reports as disabled', () => {
     platform.setHealth(
       healthReport({
         providers: [
-          capabilities({
-            download: false,
-            formatDiscovery: false,
-            merge: false,
-            audioOnly: false,
-            limitations: ['The media engine is disabled on this deployment.'],
-          }),
+          capabilities({ download: false, formatDiscovery: false, merge: false, audioOnly: false }),
         ],
       }),
     );
     const element = detect();
     const card = element.querySelector('[data-testid="platform-youtube"]');
 
-    expect(card?.getAttribute('data-state')).toBe('metadata-only');
-    expect(card?.textContent).toContain('The media engine is disabled on this deployment.');
+    expect(card?.getAttribute('data-state')).toBe('limited');
+    expect(card?.textContent).toContain('Viewing only');
+    // No download chips and no invented "Video with sound" promise.
+    expect(card?.textContent).not.toContain('Video with sound');
   });
 
-  it('publishes the server limits instead of guessing them', () => {
+  it('only lists the two platforms the product supports', () => {
     const element = detect();
-    expect(element.textContent).toContain('512 MB per file');
-    expect(element.textContent).toContain('2 concurrent jobs');
-    expect(element.textContent).toContain('30 min');
+    const cards = element.querySelectorAll('[data-testid^="platform-"]');
+    expect(cards.length).toBe(2);
   });
 
   it('shows a retry action when the report could not be loaded', () => {
     platform.failed.set(true);
     const element = detect();
 
-    expect(element.textContent).toContain('The capability report could not be loaded.');
+    expect(element.textContent).toContain('couldn’t check which platforms are available');
     const retry = element.querySelector('button') as HTMLButtonElement | null;
     retry?.click();
     expect(platform.loadCalls).toBe(1);
@@ -97,6 +91,6 @@ describe('PlatformsComponent', () => {
     platform.setHealth(null);
     platform.loading.set(true);
     const element = detect();
-    expect(element.querySelectorAll('.card--skeleton').length).toBe(2);
+    expect(element.querySelectorAll('.platform-card--skeleton').length).toBe(2);
   });
 });
