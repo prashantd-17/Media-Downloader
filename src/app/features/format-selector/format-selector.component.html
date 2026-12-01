@@ -1,0 +1,134 @@
+<section class="selector" aria-labelledby="md-format-heading" data-testid="format-selector">
+  <header class="selector__header">
+    <div>
+      <p class="md-eyebrow">02 — Format</p>
+      <h3 class="selector__title" id="md-format-heading">Available formats</h3>
+    </div>
+    <div class="tabs" role="tablist" aria-label="Format type">
+      <button
+        type="button"
+        role="tab"
+        class="tabs__tab"
+        [class.is-active]="activeTab() === 'video'"
+        [attr.aria-selected]="activeTab() === 'video'"
+        (click)="setTab('video')"
+        data-testid="tab-video"
+      >
+        <md-icon name="video" [size]="14" />
+        Video
+        <span class="tabs__count">{{ videoFormats().length }}</span>
+      </button>
+      <button
+        type="button"
+        role="tab"
+        class="tabs__tab"
+        [class.is-active]="activeTab() === 'audio'"
+        [attr.aria-selected]="activeTab() === 'audio'"
+        (click)="setTab('audio')"
+        data-testid="tab-audio"
+      >
+        <md-icon name="music" [size]="14" />
+        Audio
+        <span class="tabs__count">{{ audioFormats().length }}</span>
+      </button>
+    </div>
+  </header>
+
+  @if (visibleFormats().length === 0) {
+    <p class="selector__empty" data-testid="formats-empty">
+      <md-icon name="info" [size]="15" />
+      <span>
+        No {{ activeTab() }} formats were reported for this item. MediaDock lists only streams the
+        source actually provides.
+      </span>
+    </p>
+  } @else {
+    <div class="rows" role="radiogroup" [attr.aria-label]="activeTab() === 'video' ? 'Video formats' : 'Audio formats'">
+      @for (format of visibleFormats(); track format.id) {
+        <button
+          type="button"
+          class="row"
+          role="radio"
+          [attr.aria-checked]="selectedId() === format.id"
+          [attr.aria-label]="ariaLabel(format)"
+          [class.is-selected]="selectedId() === format.id"
+          [class.is-disabled]="!format.downloadable"
+          [disabled]="!format.downloadable"
+          (click)="select(format)"
+          [attr.data-format-id]="format.id"
+        >
+          <span class="row__marker" aria-hidden="true"></span>
+
+          <span class="row__primary">
+            <span class="row__resolution">
+              {{ format.kind === 'audio' ? (format.bitrateKbps ? format.bitrateKbps + ' kbps' : 'Audio') : (format.resolution.label ?? 'Video') }}
+            </span>
+            <span class="row__detail md-mono">{{ describe(format) }}</span>
+          </span>
+
+          <span class="row__badges">
+            @if (format.kind === 'audio') {
+              <span class="md-tag">audio only</span>
+            } @else if (!format.hasAudio) {
+              <span class="md-tag md-tag--warning">no audio</span>
+            } @else if (format.requiresMux) {
+              <span class="md-tag">muxed</span>
+            } @else {
+              <span class="md-tag md-tag--success">av</span>
+            }
+          </span>
+
+          <span class="row__size md-mono">{{ size(format) }}</span>
+
+          @if (!format.downloadable) {
+            <span class="row__blocked md-tag md-tag--warning">unavailable</span>
+          }
+        </button>
+
+        @if (format.notes.length > 0 && selectedId() === format.id) {
+          <ul class="row__notes">
+            @for (note of format.notes; track note) {
+              <li>{{ note }}</li>
+            }
+          </ul>
+        }
+      }
+    </div>
+  }
+
+  <footer class="selector__footer">
+    <div class="selector__summary">
+      @if (selected(); as format) {
+        <span class="md-eyebrow">Selected</span>
+        <span class="selector__selection" data-testid="selected-format">
+          {{ format.kind === 'audio' ? 'Audio' : (format.resolution.label ?? 'Video') }}
+          · {{ format.container.toUpperCase() }}
+          · {{ size(format) }}
+        </span>
+      } @else {
+        <span class="selector__selection selector__selection--muted">Select a format to continue</span>
+      }
+    </div>
+
+    <div class="selector__actions">
+      @if (prepareBlockedReason()) {
+        <p class="selector__blocked-reason" data-testid="prepare-blocked">{{ prepareBlockedReason() }}</p>
+      }
+      <button
+        type="button"
+        class="md-button md-button--accent"
+        [disabled]="!canPrepare() || preparing()"
+        (click)="onPrepare()"
+        data-testid="prepare-button"
+      >
+        @if (preparing()) {
+          <md-icon name="loader" [size]="15" class="spin" />
+          <span>Starting</span>
+        } @else {
+          <md-icon name="zap" [size]="15" />
+          <span>Prepare download</span>
+        }
+      </button>
+    </div>
+  </footer>
+</section>

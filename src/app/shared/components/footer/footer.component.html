@@ -1,0 +1,42 @@
+<footer class="footer" role="contentinfo">
+  <div class="md-page footer__inner">
+    <div class="footer__brand">
+      <span class="footer__wordmark">MediaDock</span>
+      <p class="footer__note">
+        A workspace for inspecting and processing authorized media. MediaDock does not bypass DRM,
+        paywalls, private-content controls or platform authentication.
+      </p>
+    </div>
+
+    <nav class="footer__nav" aria-label="Footer">
+      <div class="footer__group">
+        <h2 class="footer__heading">Product</h2>
+        <a routerLink="/" fragment="platforms">Supported platforms</a>
+        <a routerLink="/" fragment="how-it-works">How it works</a>
+        <a routerLink="/" fragment="faq">FAQ</a>
+      </div>
+      <div class="footer__group">
+        <h2 class="footer__heading">Reference</h2>
+        <a routerLink="/" fragment="formats">Format guide</a>
+        <a routerLink="/" fragment="about">About</a>
+        <a routerLink="/" fragment="responsible-use">Responsible use</a>
+      </div>
+    </nav>
+
+    <div class="footer__meta">
+      <div class="footer__status" [attr.data-tone]="statusTone()">
+        <span class="footer__dot" aria-hidden="true"></span>
+        <span>API {{ statusLabel() }}</span>
+      </div>
+      <div class="footer__build md-mono">
+        <md-icon name="terminal" [size]="13" />
+        <span>v{{ version }}</span>
+        @if (health()?.checks?.mediaEngine; as engine) {
+          <span class="footer__sep">/</span>
+          <span>engine {{ engine.available ? 'ready' : 'offline' }}</span>
+        }
+      </div>
+      <p class="footer__copyright md-mono">© {{ year }} MediaDock</p>
+    </div>
+  </div>
+</footer>

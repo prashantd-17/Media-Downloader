@@ -1,0 +1,86 @@
+<form class="inspector" [formGroup]="form" (ngSubmit)="submit()" novalidate data-testid="inspector-form">
+  <label class="inspector__label" for="md-url-input">Media link</label>
+
+  <div
+    class="field"
+    [class.is-invalid]="showRequiredError || showFormatError || !!serverError()"
+    [class.is-busy]="loading()"
+  >
+    <span class="field__prefix" aria-hidden="true">
+      <md-icon [name]="detected() === 'instagram' ? 'instagram' : detected() === 'youtube' ? 'youtube' : 'link'" [size]="18" />
+    </span>
+
+    <input
+      id="md-url-input"
+      type="url"
+      formControlName="url"
+      class="field__input"
+      placeholder="https://www.youtube.com/watch?v=…"
+      autocomplete="off"
+      autocapitalize="off"
+      spellcheck="false"
+      inputmode="url"
+      [attr.aria-invalid]="showRequiredError || showFormatError || !!serverError()"
+      aria-describedby="md-url-help"
+      data-testid="url-input"
+    />
+
+    @if (urlControl.value) {
+      <button type="button" class="field__action" (click)="clear()" aria-label="Clear the link" [disabled]="loading()">
+        <md-icon name="close" [size]="15" />
+      </button>
+    }
+
+    <button
+      type="button"
+      class="field__paste"
+      (click)="paste()"
+      [disabled]="loading() || pasting()"
+      title="Paste from clipboard"
+      data-testid="paste-button"
+    >
+      <md-icon name="clipboard" [size]="15" />
+      <span>{{ pasting() ? 'Pasting…' : 'Paste' }}</span>
+    </button>
+
+    <button
+      type="submit"
+      class="field__submit md-button md-button--accent"
+      [disabled]="loading()"
+      data-testid="inspect-button"
+    >
+      @if (loading()) {
+        <md-icon name="loader" [size]="15" class="spin" />
+        <span>Inspecting</span>
+      } @else {
+        <span>Inspect</span>
+        <md-icon name="arrow-right" [size]="15" />
+      }
+    </button>
+  </div>
+
+  <div class="inspector__meta" id="md-url-help">
+    @if (serverError()) {
+      <p class="inspector__error" role="alert" data-testid="inspector-error">
+        <md-icon name="alert" [size]="14" />
+        <span>{{ serverError() }}</span>
+      </p>
+    } @else if (showRequiredError) {
+      <p class="inspector__error" role="alert">A media link is required.</p>
+    } @else if (showFormatError) {
+      <p class="inspector__error" role="alert">Enter a full link starting with https://</p>
+    } @else if (detected()) {
+      <p class="inspector__detected" data-testid="detected-platform">
+        <md-icon name="check" [size]="13" />
+        <span>{{ detectedLabel() }} link detected</span>
+        @if (detectedCanDownload() === false) {
+          <span class="md-tag md-tag--warning">metadata only</span>
+        }
+      </p>
+    } @else {
+      <p class="inspector__hint">
+        YouTube and Instagram links are supported where the platform exposes an authorized interface.
+      </p>
+    }
+  </div>
+</form>

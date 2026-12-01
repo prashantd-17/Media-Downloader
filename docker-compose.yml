@@ -1,0 +1,47 @@
+# Local production-like stack: API (with in-process worker) + static web behind nginx.
+#
+#   docker compose up --build
+#   open http://localhost:8088
+#
+# The web container proxies /api to the API container, so there is no CORS to configure here.
+
+services:
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    image: mediadock-api:local
+    environment:
+      NODE_ENV: production
+      PORT: 8080
+      TEMP_DIR: /data/temp
+      LOG_LEVEL: info
+      # Same-origin via the web container's nginx proxy; the browser origin is the web service.
+      CORS_ORIGINS: http://localhost:8088
+      JOB_CONCURRENCY: 2
+      MAX_FILE_SIZE_BYTES: 268435456
+      JOB_TTL_MS: 1800000
+      ENABLE_YTDLP: "false"   # set true and install yt-dlp in the image to enable stream discovery
+    volumes:
+      - temp-data:/data/temp
+    ports:
+      - "8080:8080"
+    restart: unless-stopped
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: mediadock-web:local
+    environment:
+      # Same-origin mode: nginx inside the container proxies /api to the API service.
+      MEDIADOCK_API_UPSTREAM: http://api:8080
+      MEDIADOCK_API_BASE_URL: /api
+    depends_on:
+      - api
+    ports:
+      - "8088:80"
+    restart: unless-stopped
+
+volumes:
+  temp-data:
