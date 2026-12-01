@@ -42,7 +42,8 @@ RUN apt-get update \
  && useradd --system --gid mediadock --home /app mediadock
 
 WORKDIR /app
-COPY --from=deps /app/node_modules ./node_modules
+COPY --from=deps RUN chmod 755 /app/node_modules/@ffprobe-installer/linux-x64/ffprobe \
+    && chmod 755 /app/node_modules/@ffmpeg-installer/linux-x64/ffmpeg /app/node_modules ./node_modules
 COPY --chown=mediadock:mediadock package.json ./
 COPY --chown=mediadock:mediadock src ./src
 COPY --chown=mediadock:mediadock scripts ./scripts
