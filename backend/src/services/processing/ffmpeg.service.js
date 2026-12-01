@@ -9,6 +9,7 @@ import {
   TimeoutError,
 } from '../../utils/errors.js';
 import { clampPercent } from '../../utils/async.js';
+import { buildAudioArgs, buildMergeArgs, buildPlan, buildRemuxArgs } from './media-plan.js';
 
 const require = createRequire(import.meta.url);
 
@@ -51,6 +52,7 @@ export class FfmpegService {
     this.ffmpegPath = ffmpeg.path;
     this.ffprobePath = ffprobe.path;
     this.pathSources = { ffmpeg: ffmpeg.source, ffprobe: ffprobe.source };
+    this.encoders = new Set();
     this.availability = { ffmpeg: { available: false, version: null, reason: 'not checked' }, ffprobe: { available: false, version: null, reason: 'not checked' }, checkedAt: null };
     this.threads = config.FFMPEG_THREADS;
   }
@@ -60,9 +62,11 @@ export class FfmpegService {
     if (this.availability.checkedAt && !refresh) return this.availability;
     const ffmpeg = await this.#probeBinary(this.ffmpegPath, ['-hide_banner', '-version']);
     const ffprobe = await this.#probeBinary(this.ffprobePath, ['-hide_banner', '-version']);
+    this.encoders = ffmpeg.available ? await this.#probeEncoders() : new Set();
     this.availability = {
       ffmpeg: { ...ffmpeg, path: this.ffmpegPath, source: this.pathSources.ffmpeg },
       ffprobe: { ...ffprobe, path: this.ffprobePath, source: this.pathSources.ffprobe },
+      encoders: [...this.encoders],
       checkedAt: new Date().toISOString(),
     };
     if (!ffmpeg.available || !ffprobe.available) {
@@ -84,6 +88,31 @@ export class FfmpegService {
   async isReady() {
     const availability = await this.checkAvailability();
     return availability.ffmpeg.available && availability.ffprobe.available;
+  }
+
+  /** Audio encoders this FFmpeg build actually has (e.g. aac, libmp3lame, libopus). */
+  availableEncoders() {
+    return [...(this.encoders ?? [])];
+  }
+
+  canEncode(encoder) {
+    return Boolean(this.encoders?.has(encoder));
+  }
+
+  /** Parses `ffmpeg -encoders` once at startup; without it we would offer outputs we cannot make. */
+  async #probeEncoders() {
+    try {
+      const { stdout, stderr } = await this.#spawnBinary(this.ffmpegPath, ['-hide_banner', '-encoders'], 15_000);
+      const names = new Set();
+      for (const line of `${stdout}\n${stderr}`.split('\n')) {
+        const match = line.match(/^\s*[A-Z.]{6}\s+(\S+)/);
+        if (match) names.add(match[1]);
+      }
+      return names;
+    } catch (error) {
+      this.logger?.warn?.('could not enumerate ffmpeg encoders', { message: error.message });
+      return new Set();
+    }
   }
 
   async #probeBinary(binaryPath, args) {
@@ -230,44 +259,59 @@ export class FfmpegService {
     return { stdout, stderr };
   }
 
-  /** Stream-copy remux into a chosen container (fast, lossless, no quality change). */
-  async remux({ input, output, container = 'mp4', expectedDurationSec, onProgress, signal }) {
-    const args = ['-i', input, '-map', '0', '-c', 'copy'];
-    if (container === 'mp4' || container === 'mov') args.push('-movflags', '+faststart');
-    args.push(output);
+  /**
+   * Stream-copies (and, when the container demands it, converts only the audio of) a single file.
+   *
+   * This is the method that used to copy Opus into MP4 and fail. It now detects the real codecs
+   * with FFprobe and asks `media-plan` what the target container can legally hold.
+   *
+   * @param {{ input: string, output: string, container?: string, expectedDurationSec?: number|null,
+   *           onProgress?: Function, signal?: AbortSignal, plan?: object }} options
+   */
+  async remux({ input, output, container = null, expectedDurationSec, onProgress, signal, plan }) {
+    const resolvedPlan = plan ?? await this.#planFromFile(input, container ?? extensionContainer(output));
+    const args = buildRemuxArgs({ inputPath: input, outputPath: output, plan: resolvedPlan });
     await this.run(args, { expectedDurationSec, onProgress, signal, stage: 'processing' });
     return output;
   }
 
-  /** Muxes a separate video stream and audio stream losslessly. Sync is preserved by stream copy. */
-  async mux({ video, audio, output, container = 'mp4', expectedDurationSec, onProgress, signal }) {
-    const args = [
-      '-i', video,
-      '-i', audio,
-      '-map', '0:v:0',
-      '-map', '1:a:0',
-      '-c', 'copy',
-      '-fflags', '+genpts',
-    ];
-    if (container === 'mp4' || container === 'mov') args.push('-movflags', '+faststart');
-    args.push(output);
+  /** Muxes separate video and audio streams into one deliverable, converting audio only if needed. */
+  async mux({ video, audio, output, container = null, expectedDurationSec, onProgress, signal, plan }) {
+    const resolvedPlan = plan ?? buildPlan({
+      videoCodec: (await this.probe(video)).video?.codec ?? null,
+      audioCodec: (await this.probe(audio)).audio?.codec ?? null,
+      requestedContainer: container ?? extensionContainer(output),
+      hasVideo: true,
+      hasAudio: true,
+    });
+    const args = buildMergeArgs({ videoPath: video, audioPath: audio, outputPath: output, plan: resolvedPlan });
     await this.run(args, { expectedDurationSec, onProgress, signal, stage: 'merging' });
     return output;
   }
 
-  /** Produces an audio-only artifact. Copies AAC when possible, transcodes otherwise. */
-  async extractAudio({ input, output, sourceAudioCodec = null, expectedDurationSec, onProgress, signal }) {
-    const canCopy = ['aac', 'mp3', 'opus'].includes(String(sourceAudioCodec ?? '').toLowerCase()) && output.endsWith('.m4a');
-    const args = ['-i', input, '-vn', '-sn', '-dn'];
-    if (canCopy) {
-      args.push('-c:a', 'copy');
-    } else {
-      args.push('-c:a', 'aac', '-b:a', '192k', '-ac', '2');
-    }
-    if (output.endsWith('.m4a') || output.endsWith('.mp4')) args.push('-movflags', '+faststart');
-    args.push(output);
+  /** Produces an audio-only artifact in the container the plan chose (copy when possible). */
+  async extractAudio({ input, output, sourceAudioCodec = null, container = null, expectedDurationSec, onProgress, signal, plan }) {
+    const resolvedPlan = plan ?? buildPlan({
+      audioCodec: sourceAudioCodec ?? (await this.probe(input)).audio?.codec ?? null,
+      requestedContainer: container ?? extensionContainer(output),
+      hasVideo: false,
+      hasAudio: true,
+    });
+    const args = buildAudioArgs({ inputPath: input, outputPath: output, plan: resolvedPlan });
     await this.run(args, { expectedDurationSec, onProgress, signal, stage: 'processing' });
     return output;
+  }
+
+  /** Probes a file and derives the plan for a single-input operation. */
+  async #planFromFile(inputPath, requestedContainer) {
+    const probe = await this.probe(inputPath);
+    return buildPlan({
+      videoCodec: probe.video?.codec ?? null,
+      audioCodec: probe.audio?.codec ?? null,
+      requestedContainer,
+      hasVideo: Boolean(probe.video),
+      hasAudio: Boolean(probe.audio),
+    });
   }
 
   /**
@@ -374,6 +418,12 @@ export function normalizeProbe(raw, filePath = null) {
       codec: stream.codec_name ?? null,
     })),
   };
+}
+
+/** `out.mp4` → `mp4`; unknown extensions fall back to mp4. */
+function extensionContainer(filePath) {
+  const ext = path.extname(String(filePath ?? '')).toLowerCase().replace('.', '');
+  return ['mp4', 'webm', 'm4a', 'mp3', 'opus'].includes(ext) ? ext : 'mp4';
 }
 
 function safeSize(filePath) {

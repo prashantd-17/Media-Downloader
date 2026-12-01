@@ -13,7 +13,7 @@ const instagram = capabilities({
   download: false,
   audioOnly: false,
   merge: false,
-  limitations: ['No authorized public API exposes Instagram media streams, so downloads are not offered at all.'],
+  limitations: ['Downloads are switched off on this server, so Instagram posts are described only.'],
 });
 
 describe('PlatformsComponent', () => {
@@ -38,8 +38,9 @@ describe('PlatformsComponent', () => {
     const element = detect();
     const youtube = element.querySelector('[data-testid="platform-youtube"]');
     expect(youtube?.getAttribute('data-state')).toBe('ready');
-    expect(youtube?.textContent).toContain('processing ready');
-    expect(youtube?.textContent).toContain('via youtube-oembed');
+    expect(youtube?.textContent).toContain('downloads ready');
+    expect(youtube?.textContent).toContain('Media details');
+    expect(youtube?.textContent).toContain('Downloading');
   });
 
   it('reports Instagram as metadata-only with the honest reason', () => {
@@ -48,9 +49,10 @@ describe('PlatformsComponent', () => {
     const card = element.querySelector('[data-testid="platform-instagram"]');
 
     expect(card?.getAttribute('data-state')).toBe('metadata-only');
-    expect(card?.textContent).toContain('metadata only');
-    expect(card?.textContent).toContain('not exposed by an authorized API');
-    expect(card?.textContent).toContain('downloads are not offered at all');
+    expect(card?.textContent).toContain('descriptions only');
+    expect(card?.textContent).toContain('Format options not available');
+    expect(card?.textContent).toContain('Downloading not available');
+    expect(card?.textContent).toContain('Downloads are switched off on this server');
   });
 
   it('does not advertise a capability the backend reports as disabled', () => {

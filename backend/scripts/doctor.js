@@ -7,6 +7,7 @@ import 'dotenv/config';
 import { loadConfig, describeConfig } from '../src/config/env.js';
 import { createLogger } from '../src/config/logger.js';
 import { createContainer } from '../src/container.js';
+import { buildCapabilityReport, CAPABILITY_STATUS_LABELS } from '../src/services/media/capabilities.service.js';
 
 const config = loadConfig(process.env);
 const logger = createLogger({ level: 'error' });
@@ -36,24 +37,50 @@ console.log('\nStorage:');
 line('temp dir writable', storage.ready === true, storage.root);
 line('free space', storage.meetsMinimum !== false, `${Math.round((storage.freeBytes ?? 0) / (1024 * 1024))} MB free, minimum ${Math.round(config.STORAGE_MIN_FREE_BYTES / (1024 * 1024))} MB`);
 
-console.log('\nProviders:');
-for (const provider of container.registry.capabilities()) {
-  console.log(`  ${provider.platform.padEnd(10)} metadata=${provider.metadata ? 'yes' : 'no '} formats=${provider.formatDiscovery ? 'yes' : 'no '} download=${provider.download ? 'yes' : 'no '}`);
-  for (const limitation of provider.limitations) console.log(`             · ${limitation}`);
+const report = buildCapabilityReport({
+  config,
+  media,
+  engine: { enabled: config.ENABLE_YTDLP === true, ...engine },
+  providers: container.registry.capabilities(),
+  storage,
+  worker: container.worker.status(),
+});
+
+const MARK = {
+  ready: 'OK  ',
+  partially_configured: 'PART',
+  temporarily_unavailable: 'TEMP',
+  not_supported: 'N/A ',
+  configuration_error: 'ERR ',
+};
+
+console.log('\nProviders (per capability):');
+for (const provider of report.providers) {
+  console.log(`  ${provider.displayName} — ${CAPABILITY_STATUS_LABELS[provider.status]}`);
+  for (const [dimension, status] of Object.entries(provider.dimensions)) {
+    console.log(`    [${MARK[status]}] ${dimension}: ${CAPABILITY_STATUS_LABELS[status]}`);
+  }
+  for (const note of provider.notes.slice(0, 6)) console.log(`           · ${note}`);
 }
 
-const blocking = [];
-if (!media.ffmpeg.available || !media.ffprobe.available) blocking.push('FFmpeg/FFprobe missing — jobs cannot be processed');
-if (storage.ready !== true) blocking.push('temp storage not writable — jobs cannot be processed');
-if (!container.registry.capabilities().some((provider) => provider.download)) {
-  blocking.push('no provider can download — the app will run in metadata-only mode');
+console.log('\nPipeline:');
+for (const [name, status] of Object.entries(report.pipeline)) {
+  if (name === 'downloadAvailable') continue;
+  console.log(`  [${MARK[status] ?? 'INFO'}] ${name}: ${CAPABILITY_STATUS_LABELS[status]}`);
 }
 
 console.log('\nResult:');
-if (blocking.length === 0) {
-  console.log('  All capabilities are available.');
-} else {
-  for (const item of blocking) console.log(`  ! ${item}`);
+console.log(`  ${report.summary}`);
+if (!report.downloadAvailable) {
+  console.log('  ! downloads are unavailable — the app will run in description-only mode');
+  console.log('    · set ENABLE_YTDLP=true and install yt-dlp (or point YTDLP_PATH at a binary) to enable them');
+} else if (report.overall === 'ready') {
+  console.log('  All configured capabilities are available.');
+  console.log('  Note: this checks local tooling and configuration, not live platform access.');
 }
+
+// Hard requirements: without these nothing can be processed at all. A metadata-only deployment is
+// a *supported* configuration, so it is reported but never fails the check.
+const hardFailure = media.ffmpeg.available !== true || media.ffprobe.available !== true || storage.ready !== true;
 console.log('');
-process.exit(0);
+process.exit(hardFailure ? 1 : 0);

@@ -83,6 +83,43 @@
   line-height: 1.45;
 }
 
+.manager__error-tech {
+  margin-top: 0.4rem;
+  font-size: var(--md-text-xs);
+  color: var(--md-muted);
+}
+
+.manager__error-tech summary {
+  cursor: pointer;
+  width: fit-content;
+  padding: 0.15rem 0;
+}
+
+.manager__error-tech summary:focus-visible {
+  outline: 2px solid var(--md-accent);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+.manager__error-tech dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.9rem;
+  margin: 0.35rem 0 0;
+}
+
+.manager__error-tech dt {
+  color: var(--md-faint);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-size: 0.66rem;
+}
+
+.manager__error-tech dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 .manager__error-code {
   margin-top: 0.3rem;
   font-size: var(--md-text-xs);

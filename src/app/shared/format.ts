@@ -67,8 +67,74 @@ export function describeFormat(format: MediaFormat): string {
 
 export function audioAvailabilityLabel(format: MediaFormat): string {
   if (format.kind === 'audio') return 'Audio only';
-  if (!format.hasAudio) return 'No audio';
-  return format.requiresMux ? 'Audio muxed on server' : 'Audio included';
+  if (!format.hasAudio) return 'Video only';
+  return format.requiresMux ? 'Sound combined on the server' : 'Video + sound';
+}
+
+/**
+ * The one line a person actually reads: "1080p · MP4 · Video + sound".
+ * No codecs, no stream ids, no tool names — those live in the optional technical details.
+ */
+export function formatTitle(format: MediaFormat): string {
+  const container = format.container.toUpperCase();
+  if (format.kind === 'audio') {
+    const quality = format.bitrateKbps ? `${format.bitrateKbps} kbps` : 'Audio';
+    return `${quality} · ${container}`;
+  }
+  const quality = format.resolution?.label ?? 'Video';
+  return `${quality} · ${container} · ${format.hasAudio ? 'Video + sound' : 'Video only'}`;
+}
+
+export interface FormatBadge {
+  label: string;
+  tone: 'neutral' | 'success' | 'warning';
+}
+
+/** Plain-language badges. Each one maps to something the server actually reported. */
+export function formatBadges(format: MediaFormat): FormatBadge[] {
+  const badges: FormatBadge[] = [];
+  if (!format.downloadable) {
+    badges.push({ label: 'Not available on this server', tone: 'warning' });
+  }
+  if (format.kind === 'audio') {
+    badges.push({ label: 'Audio only', tone: 'neutral' });
+  } else if (!format.hasAudio) {
+    badges.push({ label: 'No sound', tone: 'warning' });
+  } else if (format.audioTranscode) {
+    badges.push({ label: 'Sound prepared for this format', tone: 'neutral' });
+  }
+  if (format.requiresMux) {
+    badges.push({ label: 'Picture and sound combined when ready', tone: 'neutral' });
+  }
+  if (format.fileSizeIsEstimate) {
+    badges.push({ label: 'Approximate size', tone: 'neutral' });
+  }
+  if (badges.length === 0 && format.downloadable) {
+    badges.push({ label: 'Ready to prepare', tone: 'success' });
+  }
+  return badges;
+}
+
+/** The optional "Technical details" disclosure. Everything here is server-reported fact. */
+export function formatTechnicalDetails(format: MediaFormat): { label: string; value: string }[] {
+  const rows: { label: string; value: string }[] = [
+    { label: 'File type', value: format.container.toUpperCase() },
+    { label: 'Video track', value: format.videoCodec ? format.videoCodec : 'None' },
+    { label: 'Audio track', value: format.audioCodec ? format.audioCodec : 'None' },
+  ];
+  if (format.sourceContainer && format.sourceContainer !== format.container) {
+    rows.push({ label: 'Original file type', value: format.sourceContainer.toUpperCase() });
+  }
+  if (format.audioTranscode && format.audioTarget) {
+    rows.push({ label: 'Audio prepared as', value: format.audioTarget });
+  }
+  if (format.fps) rows.push({ label: 'Frame rate', value: `${format.fps} fps` });
+  if (format.resolution?.width && format.resolution?.height) {
+    rows.push({ label: 'Resolution', value: `${format.resolution.width} × ${format.resolution.height}` });
+  }
+  if (format.bitrateKbps) rows.push({ label: 'Bitrate', value: `${Math.round(format.bitrateKbps)} kbps` });
+  rows.push({ label: 'Size', value: sizeLabel(format) });
+  return rows;
 }
 
 export function sizeLabel(format: MediaFormat): string {
@@ -76,16 +142,20 @@ export function sizeLabel(format: MediaFormat): string {
   return `${format.fileSizeIsEstimate ? '~' : ''}${formatBytes(format.fileSizeBytes)}`;
 }
 
+/**
+ * Stage wording shown to people. The backend names the real stages; these are the friendly
+ * equivalents — no "mux", no "probe", no tool names.
+ */
 export const STAGE_LABELS: Record<JobStatus, string> = {
-  queued: 'Queued',
-  validating: 'Validating',
-  inspecting: 'Inspecting',
+  queued: 'Waiting to start',
+  validating: 'Checking the link',
+  inspecting: 'Reading media details',
   downloading: 'Downloading',
-  processing: 'Processing',
-  merging: 'Muxing',
-  verifying: 'Verifying',
+  processing: 'Preparing the file',
+  merging: 'Combining picture and sound',
+  verifying: 'Checking the finished file',
   completed: 'Ready',
-  failed: 'Failed',
+  failed: 'Something went wrong',
   cancelled: 'Cancelled',
 };
 

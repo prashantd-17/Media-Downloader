@@ -53,16 +53,37 @@ describe('mapYtDlpFormats', () => {
     assert.deepEqual(labels, ['720p']);
   });
 
-  it('pairs a video-only stream with the best audio stream and flags that muxing is required', () => {
+  it('pairs a video-only stream with the best audio stream and names both selectors', () => {
     const maps = mapYtDlpFormats([format(), audio], { maxFileSizeBytes: 500 * MB });
-    const merged = maps.videoFormats.find((entry) => entry.id === 'yt:137+bestaudio');
+    const merged = maps.videoFormats.find((entry) => entry.id === 'yt:137+140');
     assert.ok(merged, 'expected a merged entry');
     assert.equal(merged.requiresMux, true);
     assert.equal(merged.hasAudio, true);
     assert.equal(merged.audioCodec, 'aac');
-    assert.equal(merged.fileSizeIsEstimate, true);
-    assert.equal(maps.audioFormats.length, 1);
+    assert.deepEqual(merged.streams, { video: '137', audio: '140' });
+    // Both streams had exact sizes, so the combined figure is exact too.
+    assert.equal(merged.fileSizeIsEstimate, false);
+    assert.equal(merged.fileSizeBytes, 43 * MB);
+    // Audio-only outputs are offered per deliverable container.
+    assert.deepEqual(maps.audioFormats.map((entry) => entry.id), ['yt:140', 'yt:140|mp3']);
     assert.equal(maps.audioFormats[0].kind, 'audio');
+  });
+
+  it('chooses a container that can actually hold the codecs (Opus is never put in MP4)', () => {
+    const opus = format({ format_id: '251', ext: 'webm', vcodec: 'none', acodec: 'opus', width: null, height: null, filesize: 3 * MB });
+    const maps = mapYtDlpFormats([format(), opus], { maxFileSizeBytes: 500 * MB });
+    const merged = maps.videoFormats[0];
+    assert.equal(merged.container, 'mp4', 'H.264 + Opus → MP4 with the audio converted');
+    assert.equal(merged.audioTranscode, true);
+    assert.equal(merged.audioTarget, 'aac');
+    assert.ok(merged.notes.some((note) => /sound is prepared/i.test(note)), 'the conversion is disclosed in plain language');
+    assert.equal(merged.audioCodec, 'opus', 'the source codec stays visible');
+
+    // VP9 + Opus is native to WebM, so nothing is converted.
+    const vp9 = format({ format_id: '248', ext: 'webm', vcodec: 'vp9', height: 1080 });
+    const webm = mapYtDlpFormats([vp9, opus], { maxFileSizeBytes: 500 * MB });
+    assert.equal(webm.videoFormats[0].container, 'webm');
+    assert.equal(webm.videoFormats[0].audioTranscode, false);
   });
 
   it('does not offer merged entries when no audio stream exists', () => {
@@ -98,7 +119,7 @@ describe('mapYtDlpFormats', () => {
       { maxFileSizeBytes: 500 * MB },
     );
     assert.equal(maps.videoFormats.length, 0);
-    assert.equal(maps.audioFormats.length, 1);
+    assert.deepEqual(maps.audioFormats.map((entry) => entry.container), ['m4a', 'mp3']);
   });
 
   it('marks oversized formats as not downloadable instead of hiding the truth', () => {
@@ -116,6 +137,16 @@ describe('mapYtDlpFormats', () => {
     // A format with an exact size keeps the exact figure.
     assert.equal(maps.audioFormats[0].fileSizeBytes, 3 * MB);
     assert.equal(maps.audioFormats[0].fileSizeIsEstimate, false);
+  });
+
+  it('never offers an audio output the FFmpeg build cannot encode', () => {
+    const maps = mapYtDlpFormats([audio], {
+      maxFileSizeBytes: 500 * MB,
+      audioOutputs: ['m4a', 'mp3'],
+      availableEncoders: ['aac', 'libopus'],
+    });
+    assert.deepEqual(maps.audioFormats.map((entry) => entry.container), ['m4a']);
+    assert.ok(maps.limitations.some((note) => /MP3/i.test(note)));
   });
 
   it('sorts video formats by quality, highest first', () => {
@@ -150,7 +181,7 @@ describe('format ids', () => {
 
   it('finds a format in a catalogue', () => {
     const maps = mapYtDlpFormats([format(), { ...format({ format_id: '140', vcodec: 'none', acodec: 'mp4a.40.2', height: null, width: null }) }], { maxFileSizeBytes: 500 * MB });
-    assert.equal(findFormat(maps, 'yt:137+bestaudio')?.kind, 'video+audio');
+    assert.equal(findFormat(maps, 'yt:137+140')?.kind, 'video+audio');
     assert.equal(findFormat(maps, 'nope:nope'), null);
   });
 

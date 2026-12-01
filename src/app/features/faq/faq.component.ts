@@ -46,17 +46,17 @@ export class FaqComponent {
     {
       question: 'Do I see every resolution a platform has?',
       answer:
-        'No, and neither should you. MediaDock lists only the streams the source actually returned at inspection time. If a video has no 4K stream, no 4K row appears. If the stream list cannot be resolved at all, the panel says that instead of inventing a ladder.',
+        'No, and neither should you. MediaDock lists only the options the source actually returned at inspection time. If a video has no 4K version, no 4K row appears. If the list cannot be resolved at all, the panel says so instead of inventing a ladder.',
     },
     {
-      question: 'Why does audio sometimes say "muxed"?',
+      question: 'Why does a format say the picture and sound are combined?',
       answer:
-        'Many high-resolution video streams are published without an audio track. FFmpeg combines the video stream with a separate audio stream on the server, using stream copy so nothing is re-encoded and lip-sync is preserved. The completed file is then verified with FFprobe before you can download it.',
+        'Many high-quality videos are stored as two separate streams. When that happens the picture and sound are joined on the server without re-encoding the picture, so nothing loses quality and the timing stays correct. The finished file is checked before you can download it.',
     },
     {
-      question: 'Why is Instagram downloading not available?',
+      question: 'Can I download from Instagram?',
       answer:
-        'Instagram does not publish an authorized API that returns downloadable media streams. Metadata can be read through the official oEmbed API when a token is configured, but MediaDock will not scrape pages or call private endpoints to obtain a file. That is a product limit, stated on purpose.',
+        'Only when this server has downloads enabled and the post is public. MediaDock never signs in, never uses cookies, and never bypasses a login, age gate or privacy setting — so private posts, stories and members-only content are out of scope. If downloading is switched off on this server, the status page says so instead of failing later.',
     },
     {
       question: 'What happens to my files?',
@@ -66,7 +66,7 @@ export class FaqComponent {
     {
       question: 'Does progress reflect real work?',
       answer:
-        'Yes. The percentage comes from bytes actually written during transfer and from FFmpeg’s own timestamp output while processing. If a value cannot be measured, the indicator stays indeterminate rather than pretending to advance.',
+        'Yes. The percentage comes from bytes that were actually written during transfer and from real timestamps while the file is prepared. If a value cannot be measured, the indicator shows a quiet indeterminate state instead of pretending to advance.',
     },
     {
       question: 'Can this run on a free hosting tier?',

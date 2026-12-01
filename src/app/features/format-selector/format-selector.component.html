@@ -38,8 +38,8 @@
     <p class="selector__empty" data-testid="formats-empty">
       <md-icon name="info" [size]="15" />
       <span>
-        No {{ activeTab() }} formats were reported for this item. MediaDock lists only streams the
-        source actually provides.
+        This item has no {{ activeTab() }} option we can produce. We only list formats the source
+        really provides.
       </span>
     </p>
   } @else {
@@ -60,37 +60,44 @@
           <span class="row__marker" aria-hidden="true"></span>
 
           <span class="row__primary">
-            <span class="row__resolution">
-              {{ format.kind === 'audio' ? (format.bitrateKbps ? format.bitrateKbps + ' kbps' : 'Audio') : (format.resolution.label ?? 'Video') }}
-            </span>
-            <span class="row__detail md-mono">{{ describe(format) }}</span>
+            <span class="row__resolution" data-testid="format-title">{{ title(format) }}</span>
+            @if (format.notes.length > 0 && selectedId() === format.id) {
+              <span class="row__detail">{{ format.notes[0] }}</span>
+            }
           </span>
 
           <span class="row__badges">
-            @if (format.kind === 'audio') {
-              <span class="md-tag">audio only</span>
-            } @else if (!format.hasAudio) {
-              <span class="md-tag md-tag--warning">no audio</span>
-            } @else if (format.requiresMux) {
-              <span class="md-tag">muxed</span>
-            } @else {
-              <span class="md-tag md-tag--success">av</span>
+            @for (badge of badges(format); track badge.label) {
+              <span
+                class="md-tag"
+                [class.md-tag--success]="badge.tone === 'success'"
+                [class.md-tag--warning]="badge.tone === 'warning'"
+              >{{ badge.label }}</span>
             }
           </span>
 
-          <span class="row__size md-mono">{{ size(format) }}</span>
-
-          @if (!format.downloadable) {
-            <span class="row__blocked md-tag md-tag--warning">unavailable</span>
-          }
+          <span class="row__size">{{ size(format) }}</span>
         </button>
 
-        @if (format.notes.length > 0 && selectedId() === format.id) {
-          <ul class="row__notes">
-            @for (note of format.notes; track note) {
-              <li>{{ note }}</li>
+        @if (selectedId() === format.id) {
+          <details class="row__tech" data-testid="format-technical">
+            <summary>Technical details</summary>
+            <dl>
+              @for (row of technical(format); track row.label) {
+                <div>
+                  <dt>{{ row.label }}</dt>
+                  <dd class="md-mono">{{ row.value }}</dd>
+                </div>
+              }
+            </dl>
+            @if (format.notes.length > 0) {
+              <ul class="row__notes">
+                @for (note of format.notes; track note) {
+                  <li>{{ note }}</li>
+                }
+              </ul>
             }
-          </ul>
+          </details>
         }
       }
     </div>
@@ -101,9 +108,7 @@
       @if (selected(); as format) {
         <span class="md-eyebrow">Selected</span>
         <span class="selector__selection" data-testid="selected-format">
-          {{ format.kind === 'audio' ? 'Audio' : (format.resolution.label ?? 'Video') }}
-          · {{ format.container.toUpperCase() }}
-          · {{ size(format) }}
+          {{ title(format) }} · {{ size(format) }}
         </span>
       } @else {
         <span class="selector__selection selector__selection--muted">Select a format to continue</span>

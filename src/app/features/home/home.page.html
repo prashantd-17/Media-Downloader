@@ -14,7 +14,7 @@
         </h1>
         <p class="hero__lede">
           A streamlined workspace for processing and managing authorized media. Inspect what a
-          source really offers, then process it with a real pipeline — downloads, muxing and
+          source really offers, then prepare it with a real pipeline — downloads, conversion and
           verification included.
         </p>
       </div>
@@ -29,7 +29,7 @@
         <dl class="hero__facts">
           <div>
             <dt>Pipeline</dt>
-            <dd>inspect → download → mux → verify</dd>
+            <dd>check → download → prepare → verify</dd>
           </div>
           <div>
             <dt>Engine</dt>
@@ -75,17 +75,26 @@
         <md-icon name="alert" [size]="18" />
         <div>
           <p class="workspace__error-title">{{ inspectError()?.message }}</p>
-          <p class="workspace__error-code md-mono">
-            {{ inspectError()?.code }}
-            @if (inspectError()?.requestId) {
-              <span> · request {{ inspectError()?.requestId }}</span>
-            }
-          </p>
           @if (inspectError()?.code === 'UNSUPPORTED_CAPABILITY' || inspectError()?.code === 'UNSUPPORTED_PROVIDER') {
             <p class="workspace__error-hint">
-              This platform does not expose the capability you asked for through an authorized
-              interface. See the platform matrix for what each adapter can do.
+              Downloads from this platform are switched off on this server. The platform matrix
+              below shows what is available right now.
             </p>
+          } @else {
+            <p class="workspace__error-hint">
+              Check the link, then try again. Nothing was downloaded and no files were kept.
+            </p>
+          }
+          @if (inspectError()?.code) {
+            <details class="workspace__error-tech" data-testid="inspect-error-technical">
+              <summary>Technical details</summary>
+              <dl>
+                <div><dt>Reference</dt><dd class="md-mono">{{ inspectError()?.code }}</dd></div>
+                @if (inspectError()?.requestId) {
+                  <div><dt>Request</dt><dd class="md-mono">{{ inspectError()?.requestId }}</dd></div>
+                }
+              </dl>
+            </details>
           }
           <button type="button" class="md-button md-button--ghost workshop-retry" (click)="onRetryInspect()">
             <md-icon name="refresh" [size]="14" />
@@ -131,7 +140,7 @@
         <ul class="workspace__steps">
           <li><span class="md-mono">01</span> Validate the link and identify the platform</li>
           <li><span class="md-mono">02</span> Retrieve authorized metadata and real stream formats</li>
-          <li><span class="md-mono">03</span> Process with FFmpeg, verify with FFprobe, then download</li>
+          <li><span class="md-mono">03</span> Prepare the file, check it, then download</li>
         </ul>
       </div>
     }
@@ -155,35 +164,35 @@
         <span class="step__index md-mono">01</span>
         <h3 class="step__title">Inspect</h3>
         <p class="step__body">
-          The URL is validated against a hostname allowlist and routed to a provider adapter. Metadata
-          comes from authorized interfaces (oEmbed, the official Data API, or the local media engine).
-          Formats are read from the source at request time — never assumed.
+          The link is checked before anything else happens, and only the platform it belongs to is
+          asked about it. Details and format options are read from the source at request time —
+          never assumed.
         </p>
       </li>
       <li class="step">
         <span class="step__index md-mono">02</span>
         <h3 class="step__title">Queue</h3>
         <p class="step__body">
-          Choosing a format creates a job with a lifecycle: queued → validating → inspecting →
-          downloading → processing → merging → verifying → completed. You get a capability token;
-          only your session can read progress or fetch the file.
+          Choosing a format starts a job you can follow and cancel. Only your browser can read its
+          progress or fetch the finished file, and temporary files are removed when the window
+          closes.
         </p>
       </li>
       <li class="step">
         <span class="step__index md-mono">03</span>
         <h3 class="step__title">Process</h3>
         <p class="step__body">
-          Streams are written straight to disk with backpressure — never buffered in memory. FFmpeg
-          muxes separate video and audio losslessly, and its own progress output drives the
-          percentage you see.
+          Media is written straight to disk instead of being held in memory. Picture and sound are
+          combined without re-encoding the picture, and real transfer data drives the percentage
+          you see.
         </p>
       </li>
       <li class="step">
         <span class="step__index md-mono">04</span>
         <h3 class="step__title">Verify & deliver</h3>
         <p class="step__body">
-          FFprobe confirms the container, both streams and the duration. Only a verified, non-empty
-          file is offered for download, and temporary files disappear when the window expires.
+          The finished file is opened and checked — right type, right picture, right sound, sensible
+          length — before it is offered. Anything that fails the check is deleted, not downloaded.
         </p>
       </li>
     </ol>
@@ -214,7 +223,7 @@
           <span role="cell">Single stream that already carries both video and audio.</span>
         </div>
         <div class="formats__row" role="row">
-          <span role="cell" class="md-mono">muxed</span>
+          <span role="cell">combined</span>
           <span role="cell">Video-only stream paired with a separate audio stream and combined on the server.</span>
         </div>
         <div class="formats__row" role="row">
@@ -246,7 +255,7 @@
         <p>
           MediaDock is an Angular 21 frontend over an Express 5 API with a modular provider
           architecture. Source adapters are isolated: one platform being unavailable never affects
-          another. Media work runs through FFmpeg and FFprobe with hard timeouts, concurrency limits
+          another. Media work runs with hard timeouts, concurrency limits
           and temporary-storage cleanup.
         </p>
         <p>
@@ -258,7 +267,7 @@
           <li class="md-tag">Angular 21 · standalone</li>
           <li class="md-tag">RxJS signals</li>
           <li class="md-tag">Express 5 · Zod</li>
-          <li class="md-tag">FFmpeg · FFprobe</li>
+          <li class="md-tag">MP4 · WebM · M4A · MP3</li>
           <li class="md-tag">Server-Sent Events</li>
           <li class="md-tag">Vitest · node:test</li>
         </ul>

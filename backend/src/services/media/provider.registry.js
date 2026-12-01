@@ -74,6 +74,7 @@ export class ProviderRegistry {
           platform: provider.platform,
           displayName: provider.displayName,
           enabled: false,
+          requiresEngine: true,
           metadata: false,
           metadataSource: 'none',
           formatDiscovery: false,

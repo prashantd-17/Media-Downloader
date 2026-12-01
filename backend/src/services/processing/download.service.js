@@ -28,9 +28,9 @@ export class DownloadService {
       case 'http':
         return this.#fetchHttp({ source, workDir, maxBytes, onProgress, signal });
       case 'ytdlp':
-        return this.#fetchYtDlp({ source, workDir, onProgress, signal });
+        return this.#fetchYtDlp({ source, workDir, maxBytes, onProgress, signal });
       case 'file':
-        return this.#fetchFile({ source, workDir, signal });
+        return this.#fetchFile({ source, workDir, maxBytes, signal });
       default:
         throw new UnsupportedError(`Unsupported download transport "${source.transport}".`, {
           transport: source.transport,
@@ -70,45 +70,104 @@ export class DownloadService {
     return { artifacts: paths, bytes: paths.reduce((sum, entry) => sum + entry.bytes, 0) };
   }
 
-  async #fetchYtDlp({ source, workDir, onProgress, signal }) {
-    if (!source.ytdlp) throw new DownloadFailedError('The provider did not return an engine selector.');
-    const filePath = await this.ytdlp.download({
-      url: source.ytdlp.url,
-      selector: source.ytdlp.selector,
-      workDir,
-      mergeContainer: source.requiresMux ? (source.container === 'webm' ? 'mkv' : 'mp4') : null,
-      onProgress,
-      signal,
-      timeoutMs: this.config.DOWNLOAD_TIMEOUT_MS,
-    });
-    const stat = await fs.promises.stat(filePath);
-    if (stat.size > this.config.MAX_FILE_SIZE_BYTES) {
-      await fs.promises.rm(filePath, { force: true });
-      throw new DownloadFailedError('The downloaded media exceeds the maximum file size for this server.', {
+  /**
+   * Downloads one or more engine streams.
+   *
+   * The provider hands us *streams* (`video` and/or `audio` selectors) rather than one merged
+   * format, because MediaDock performs the merge itself: that is the only way to guarantee the
+   * final container matches the codecs. Progress is weighted by expected size when the catalogue
+   * knew it, and split evenly otherwise — always from bytes actually written.
+   */
+  async #fetchYtDlp({ source, workDir, maxBytes, onProgress, signal }) {
+    const streams = Array.isArray(source.streams) && source.streams.length > 0
+      ? source.streams
+      : source.ytdlp
+        ? [{ kind: 'video', selector: source.ytdlp.selector, bytes: null }]
+        : [];
+    if (streams.length === 0) throw new DownloadFailedError('The provider did not return an engine selector.');
+
+    const url = source.ytdlp?.url ?? source.url;
+    const weights = resolveWeights(streams);
+    const artifacts = [];
+    let totalBytes = 0;
+
+    for (const [index, stream] of streams.entries()) {
+      const baseName = streams.length === 1 ? 'source' : `source-${stream.kind}`;
+      const before = weights.slice(0, index).reduce((sum, weight) => sum + weight, 0);
+
+      const filePath = await this.ytdlp.downloadStream({
+        url,
+        selector: stream.selector,
+        workDir,
+        baseName,
+        signal,
+        timeoutMs: this.config.DOWNLOAD_TIMEOUT_MS,
+        onProgress: (progress) => {
+          if (!onProgress) return;
+          const share = weights[index];
+          const within = progress.percent === null ? 0 : (progress.percent / 100) * share;
+          onProgress({ percent: (before + within) * 100, bytes: progress.bytes });
+        },
+      });
+
+      const stat = await fs.promises.stat(filePath);
+      totalBytes += stat.size;
+      if (totalBytes > maxBytes) {
+        await fs.promises.rm(filePath, { force: true });
+        throw new DownloadFailedError('The downloaded media exceeds the maximum file size for this server.', {
+          bytes: totalBytes,
+          maxBytes,
+        });
+      }
+      artifacts.push({
+        kind: stream.kind,
+        selector: stream.selector,
+        path: filePath,
+        container: path.extname(filePath).slice(1),
         bytes: stat.size,
-        maxBytes: this.config.MAX_FILE_SIZE_BYTES,
       });
     }
-    return {
-      artifacts: [{ kind: source.hasAudio ? 'video' : 'video', path: filePath, container: path.extname(filePath).slice(1), bytes: stat.size }],
-      bytes: stat.size,
-      alreadyMuxed: source.requiresMux,
-    };
+
+    return { artifacts, bytes: totalBytes, alreadyMuxed: false };
   }
 
-  async #fetchFile({ source, workDir, signal }) {
+  async #fetchFile({ source, workDir, maxBytes, signal }) {
     if (!source.file?.path) throw new DownloadFailedError('The provider returned no local file.');
     if (signal?.aborted) throw signal.reason ?? new Error('Cancelled');
     const extension = path.extname(source.file.path);
     const target = path.join(workDir, `source-file${extension}`);
     await fs.promises.copyFile(source.file.path, target);
     const stat = await fs.promises.stat(target);
+    if (stat.size > maxBytes) {
+      await fs.promises.rm(target, { force: true });
+      throw new DownloadFailedError('The downloaded media exceeds the maximum file size for this server.', {
+        bytes: stat.size,
+        maxBytes,
+      });
+    }
+    // The kind reflects what the provider asked for; whether the bytes really contain a video is
+    // proven by probing before anything is produced (see JobService#produceOutput).
     return {
-      artifacts: [{ kind: 'video', path: target, container: extension.slice(1), bytes: stat.size }],
+      artifacts: [{
+        kind: source.operation === 'audio' ? 'audio' : 'video',
+        path: target,
+        container: extension.slice(1),
+        bytes: stat.size,
+      }],
       bytes: stat.size,
       alreadyMuxed: false,
     };
   }
+}
+
+/** Fraction of the overall progress each stream represents (sums to 1). */
+function resolveWeights(streams) {
+  const known = streams.map((stream) => (typeof stream.bytes === 'number' && stream.bytes > 0 ? stream.bytes : null));
+  if (known.every((value) => value !== null)) {
+    const total = known.reduce((sum, value) => sum + value, 0);
+    return known.map((value) => value / total);
+  }
+  return streams.map(() => 1 / streams.length);
 }
 
 function extensionForStream(stream) {

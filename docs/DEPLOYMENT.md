@@ -22,8 +22,11 @@ against this repository except where a section is explicitly marked **Unverified
 | yt-dlp | current release | **Optional.** Stream discovery/download for YouTube. Without it the API runs in honest metadata-only mode. |
 | Disk | ≥ 1 GB free in `TEMP_DIR` | One concurrent job needs room for its input plus its output. |
 
-`npm run doctor` inside `backend/` prints a readiness report (binaries, versions, free space, provider
-capabilities) and exits non-zero when a hard requirement is missing.
+`npm run doctor` inside `backend/` prints a readiness report (binaries, versions, free space, and a
+per-capability table for every provider) and exits non-zero when a hard requirement is missing. The
+table distinguishes *ready* / *partially configured* / *temporarily unavailable* / *not supported* /
+*configuration error* for `toolAvailability`, `providerConfiguration`, `formatDiscovery`, `download`,
+`processing` and `verification`, so "the binary exists" is never reported as "downloads work".
 
 ---
 
@@ -81,21 +84,58 @@ process with a one-line reason instead of failing later mid-job. The full templa
 | `JOB_CONCURRENCY` | `2` | Simultaneous jobs. Higher values multiply disk and CPU use. |
 | `JOB_MAX_ATTEMPTS` | `2` | Retries for transient provider failures only. |
 
+### Enabling real downloads
+
+Stream discovery and downloading need an operator-installed `yt-dlp`. Two supported paths:
+
+**Docker (recommended, binaries included)**
+
+```bash
+docker build -f backend/Dockerfile -t mediadock-api ./backend
+docker run --rm -p 8080:8080 \
+  -e ENABLE_YTDLP=true \
+  -e CORS_ORIGINS=http://localhost:4200 \
+  -e TEMP_DIR=/data/temp \
+  -v mediadock-temp:/data/temp \
+  mediadock-api
+```
+
+The image installs `yt-dlp` by default (`--build-arg INSTALL_YTDLP=false` builds a metadata-only
+image). **Unverified in this environment**: no Docker daemon was available, so the image was
+reviewed but never built here.
+
+**Native / Render Node runtime**
+
+```cmd
+cd backend
+npm install
+pip install --upgrade yt-dlp        :: or download yt-dlp.exe into backend\tools\
+set ENABLE_YTDLP=true
+set YTDLP_PATH=tools\yt-dlp.exe
+npm run doctor
+npm start
+```
+
+On Render's Node runtime there is no `pip` guarantee, so the blueprint keeps `ENABLE_YTDLP=false`
+and the app stays in metadata-only mode unless you deploy the Docker image or add an install step
+yourself. That is stated rather than silently assumed.
+
 ### Media tooling
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `FFMPEG_PATH` / `FFPROBE_PATH` | auto-detect | Set when using a system install instead of the bundled static binaries. |
 | `FFMPEG_THREADS` | `2` | Thread cap per FFmpeg invocation; keep it low on small instances. |
-| `ENABLE_YTDLP` | `false` | Turns on the optional stream engine. |
-| `YTDLP_PATH` | `yt-dlp` | Binary name or absolute path. |
+| `ENABLE_YTDLP` | `false` | Turns on the optional stream engine. Without it the API is honest about being metadata-only. |
+| `YTDLP_PATH` | `yt-dlp` | Binary name (PATH lookup) or absolute path. Windows dev: `backend\tools\yt-dlp.exe`; Linux/Render: `/usr/local/bin/yt-dlp` or the bare name. No `.exe` is assumed. |
+| `AUDIO_OUTPUT_FORMATS` | `m4a,mp3` | Which audio deliverables may be offered. Entries the FFmpeg build cannot encode (no `libmp3lame`) are dropped from the catalogue instead of offered and failing. |
 
 ### Providers
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `YOUTUBE_API_KEY` | empty | Optional official YouTube Data API v3 key (server-side only). Without it, YouTube metadata comes from the public oEmbed endpoint and **duration is unavailable** — the UI shows `—` rather than inventing a number. |
-| `INSTAGRAM_OEMBED_TOKEN` | empty | Optional official Instagram oEmbed token. Metadata only; Instagram downloads are unsupported by design. |
+| `INSTAGRAM_OEMBED_TOKEN` | empty | Optional official Instagram oEmbed token for post details. Instagram **downloads** run through the same optional engine as YouTube and are limited to public posts and reels — no sign-in, cookies or private endpoints. |
 | `ENABLE_FIXTURE_PROVIDER` | `false` | Local test fixtures (`https://fixture.local/...`). **Refused at startup when `NODE_ENV=production`.** |
 | `ALLOW_PRIVATE_DESTINATIONS` | `false` | SSRF guard override for LAN sources. **Refused at startup when `NODE_ENV=production`.** |
 
@@ -243,7 +283,7 @@ platform matrix, derived from `/api/health`.
 | YouTube metadata via public oEmbed | **Verified** against the documented endpoint shape; **live network calls were not possible in this environment** | Provider unit tests use recorded payloads. |
 | YouTube stream discovery/download via `yt-dlp` | **Unverified live** | Code paths and failure handling are tested with a fake `yt-dlp`; the sandbox cannot reach youtube.com. Label it unverified until you run one real URL on the deployment. |
 | Instagram metadata via oEmbed | **Unverified live** | Requires `INSTAGRAM_OEMBED_TOKEN`. |
-| Instagram downloads | **Not offered** | No authorized public interface exposes Instagram streams. The API returns `422 UNSUPPORTED_CAPABILITY` with `download:false` instead of scraping. |
+| Instagram downloads | **Offered only with the engine enabled** | Public posts and reels resolve through the same operator-installed engine as YouTube. Private, story and members-only content is never accessed; with `ENABLE_YTDLP=false` the API returns `422 UNSUPPORTED_CAPABILITY` with `download:false` and a `limitations` entry. |
 | Redis/BullMQ queue, multi-replica scale-out | **Not implemented** | Documented above; single-instance only. |
 
 ---

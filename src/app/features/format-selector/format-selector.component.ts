@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, effect, input, output, si
 import { IconComponent } from '../../shared/components/icon/icon.component';
 import { MediaInspection } from '../../models/media.model';
 import { FormatKind, MediaFormat } from '../../models/format.model';
-import { audioAvailabilityLabel, describeFormat, sizeLabel } from '../../shared/format';
+import { audioAvailabilityLabel, formatBadges, formatTechnicalDetails, formatTitle, sizeLabel } from '../../shared/format';
 
 type Tab = 'video' | 'audio';
 
@@ -44,10 +44,10 @@ export class FormatSelectorComponent {
   readonly prepareBlockedReason = computed(() => {
     const inspection = this.inspection();
     if (!inspection.capabilities.download) {
-      return `${inspection.platformLabel} processing is not enabled on this deployment, so no job can be started.`;
+      return `Downloads from ${inspection.platformLabel} are switched off on this server right now.`;
     }
     if (!this.selected()) return 'Choose a format above to continue.';
-    if (!this.selected()?.downloadable) return 'That format exceeds this server\'s limits.';
+    if (!this.selected()?.downloadable) return 'That option is beyond what this server can handle.';
     return null;
   });
 
@@ -89,15 +89,18 @@ export class FormatSelectorComponent {
   }
 
   size = sizeLabel;
-  describe = describeFormat;
+  title = formatTitle;
+  badges = formatBadges;
+  technical = formatTechnicalDetails;
   audioLabel = audioAvailabilityLabel;
 
   trackById = (_index: number, format: MediaFormat): string => format.id;
 
   ariaLabel(format: MediaFormat): string {
-    const parts = [format.resolution.label ?? (format.kind === 'audio' ? 'Audio' : 'Video'), format.container.toUpperCase()];
-    parts.push(this.audioLabel(format));
+    const parts = [this.title(format)];
     if (format.fileSizeBytes !== null) parts.push(this.size(format));
+    if (format.fileSizeIsEstimate) parts.push('approximate size');
+    if (!format.downloadable) parts.push('not available on this server');
     return parts.join(', ');
   }
 }

@@ -1,5 +1,12 @@
 import { MediaProvider } from './provider.interface.js';
-import { ProviderError, UnsupportedError, UnsupportedUrlError } from '../../utils/errors.js';
+import { mapYtDlpFormats, parseSelector } from './format.service.js';
+import {
+  MediaUnavailableError,
+  ProviderError,
+  UnsupportedError,
+  UnsupportedUrlError,
+  ValidationError,
+} from '../../utils/errors.js';
 import { fetchJson as defaultFetchJson } from '../../utils/http-client.js';
 
 const INSTAGRAM_HOSTS = ['instagram.com', 'www.instagram.com', 'm.instagram.com', 'instagr.am'];
@@ -36,27 +43,31 @@ export function parseInstagramUrl(input) {
 /**
  * Instagram adapter.
  *
- * Reality check, encoded in the capability report rather than hidden:
- *  - There is **no authorized public API** that returns Instagram media stream URLs.
- *  - The official oEmbed API exists for embedding but requires a Meta app token, and returns
- *    only embed HTML/author/thumbnail — never a downloadable media stream.
- *  - Scraping the page with a headless browser (the approach in the original repository) is an
- *    undocumented workaround that breaks constantly and violates platform terms, so it is not
- *    implemented here.
+ * Public posts and reels are resolved through the operator-installed media engine (`yt-dlp`),
+ * exactly like YouTube. Two things this adapter will *not* do:
+ *   - authenticate, use cookies or scrape private endpoints to reach content behind a login,
+ *   - report a video as available when the source only exposes an image or an audio track.
  *
- * Therefore: metadata (when a token is configured) is supported; downloading is explicitly and
- * permanently reported as unsupported.
+ * The original pipeline produced "MP4 with audio only" for Instagram because the chosen format was
+ * an audio stream and the merge mapped `1:a:0` from it. Here every video entry carries the exact
+ * video *and* audio selectors it needs, and the processing stage refuses to continue when the
+ * downloaded video stream has no video (see `SOURCE_NO_VIDEO`).
  */
 export class InstagramProvider extends MediaProvider {
   platform = 'instagram';
   displayName = 'Instagram';
   hosts = INSTAGRAM_HOSTS;
 
-  constructor({ config, logger, fetchJson = defaultFetchJson }) {
+  #cache = new Map();
+
+  constructor({ config, logger, ytdlp = null, fetchJson = defaultFetchJson, encoders = null }) {
     super();
     this.config = config;
     this.logger = logger;
+    this.ytdlp = ytdlp;
     this.fetchJson = fetchJson;
+    this.encoders = encoders;
+    this.cacheTtlMs = 60_000;
   }
 
   validateUrl(url) {
@@ -78,12 +89,57 @@ export class InstagramProvider extends MediaProvider {
     };
   }
 
+  async #engine() {
+    if (!this.ytdlp) return { available: false, enabled: false, reason: 'Media engine not configured' };
+    return this.ytdlp.status();
+  }
+
+  async #engineJson(content, { signal } = {}) {
+    const key = `ig:${content.contentId}`;
+    const cached = this.#cache.get(key);
+    if (cached && Date.now() - cached.at < this.cacheTtlMs) return cached.value;
+    const json = await this.ytdlp.dumpJson(content.canonicalUrl, { signal });
+    this.#cache.set(key, { at: Date.now(), value: json });
+    if (this.#cache.size > 50) this.#cache.clear();
+    return json;
+  }
+
+  /** Carousels return `entries`; the first entry with a video stream is the one we can process. */
+  #primaryEntry(json) {
+    if (!json) return null;
+    if (Array.isArray(json.entries) && json.entries.length > 0) {
+      return json.entries.find((entry) => Array.isArray(entry.formats) && entry.formats.some((format) => format.vcodec && format.vcodec !== 'none')) ?? json.entries[0];
+    }
+    return json;
+  }
+
   async getMetadata(content, { signal } = {}) {
+    const engine = await this.#engine();
+    if (engine.available) {
+      try {
+        const entry = this.#primaryEntry(await this.#engineJson(content, { signal }));
+        if (entry) {
+          return {
+            title: entry.title || entry.description?.slice(0, 120) || 'Instagram media',
+            author: entry.uploader ?? entry.channel ?? entry.creator ?? null,
+            durationSec: Number.isFinite(entry.duration) ? entry.duration : null,
+            thumbnailUrl: entry.thumbnail ?? null,
+            description: entry.description ?? null,
+            publishedAt: entry.timestamp ? new Date(entry.timestamp * 1000).toISOString() : null,
+            metadataSource: 'instagram-engine',
+          };
+        }
+      } catch (error) {
+        this.logger?.warn?.('instagram metadata via engine failed', { message: error.message });
+        if (error?.code === 'PROVIDER_PRIVATE' || error?.code === 'PROVIDER_RESTRICTED') throw error;
+      }
+    }
+
     const token = this.config.INSTAGRAM_OEMBED_TOKEN;
     if (!token) {
       throw new UnsupportedError(
-        'Instagram metadata requires an official oEmbed access token (INSTAGRAM_OEMBED_TOKEN), which this deployment has not configured. Instagram offers no anonymous, authorized metadata API.',
-        { platform: this.platform, requirement: 'INSTAGRAM_OEMBED_TOKEN' },
+        'This Instagram link could not be read. Public posts need the media engine enabled on this server.',
+        { platform: this.platform, requirement: engine.enabled ? 'ENGINE_UNAVAILABLE' : 'ENABLE_YTDLP' },
       );
     }
 
@@ -93,24 +149,21 @@ export class InstagramProvider extends MediaProvider {
       signal,
       timeoutMs: 12_000,
     });
-
     if (json?.error) {
-      throw new ProviderError(`Instagram oEmbed rejected the request: ${json.error.message ?? 'unknown error'}`, {
+      throw new ProviderError(`Instagram could not describe this post: ${json.error.message ?? 'unknown error'}`, {
         code: 'PROVIDER_REJECTED',
         retryable: false,
       });
     }
     if (!json?.title && !json?.author_name) {
-      throw new ProviderError('Instagram oEmbed returned no usable metadata.', {
+      throw new ProviderError('Instagram returned no usable metadata for this post.', {
         code: 'PROVIDER_MALFORMED_RESPONSE',
         retryable: false,
       });
     }
-
     return {
       title: json.title || json.author_name || 'Instagram media',
       author: json.author_name ?? null,
-      // oEmbed does not expose duration; we do not guess it.
       durationSec: null,
       thumbnailUrl: json.thumbnail_url ?? null,
       description: null,
@@ -119,43 +172,131 @@ export class InstagramProvider extends MediaProvider {
     };
   }
 
-  async getAvailableFormats() {
+  async getAvailableFormats(content, { signal } = {}) {
+    const engine = await this.#engine();
+    if (!engine.available) {
+      return {
+        videoFormats: [],
+        audioFormats: [],
+        limitations: [
+          engine.enabled
+            ? 'Instagram downloads need the media engine, which is not running on this server right now.'
+            : 'Instagram downloads are switched off on this server.',
+        ],
+      };
+    }
+
+    let json;
+    try {
+      json = await this.#engineJson(content, { signal });
+    } catch (error) {
+      return {
+        videoFormats: [],
+        audioFormats: [],
+        limitations: [error.message],
+      };
+    }
+
+    const entry = this.#primaryEntry(json);
+    if (!entry) {
+      return { videoFormats: [], audioFormats: [], limitations: ['This Instagram post does not contain any media.'] };
+    }
+    if (json?.has_drm || entry?.has_drm) {
+      return { videoFormats: [], audioFormats: [], limitations: ['This content is protected and cannot be processed.'] };
+    }
+
+    const mapped = mapYtDlpFormats(entry.formats ?? [], {
+      maxFileSizeBytes: this.config.MAX_FILE_SIZE_BYTES,
+      audioOutputs: this.config.AUDIO_OUTPUT_FORMATS,
+      availableEncoders: this.encoders ? this.encoders() : null,
+      idPrefix: 'ig',
+    });
+
+    if (mapped.videoFormats.length === 0 && mapped.audioFormats.length === 0) {
+      mapped.limitations.push('This post contains images only — there is no video to download.');
+    } else if (Array.isArray(json.entries) && json.entries.length > 1) {
+      mapped.limitations.push('This is a carousel; the first video in the post is the one that can be downloaded.');
+    }
+    return mapped;
+  }
+
+  async getAuthorizedMediaSource(content, format) {
+    const engine = await this.#engine();
+    if (!engine.available) {
+      throw new MediaUnavailableError('Instagram downloads are not available on this server right now.', {
+        platform: this.platform,
+        engineEnabled: engine.enabled,
+        reason: engine.reason,
+      });
+    }
+    if (!format?.id?.startsWith('ig:')) {
+      throw new ValidationError('The selected format does not belong to the Instagram provider.', { field: 'formatId' });
+    }
+    const parsed = parseSelector(format.id.slice(3));
+    if (!format.downloadable) {
+      throw new UnsupportedError('That format cannot be produced on this server.', {
+        formatId: format.id,
+        notes: format.notes,
+      });
+    }
+
+    const streams = [];
+    if (format.kind === 'audio') {
+      streams.push({ kind: 'audio', selector: parsed.videoSelector, bytes: format.fileSizeBytes ?? null });
+    } else {
+      const videoSelector = format.streams?.video ?? parsed.videoSelector;
+      const audioSelector = format.streams?.audio ?? (parsed.merged ? parsed.audioSelector : null);
+      if (!videoSelector) {
+        throw new UnsupportedError('This selection has no video stream.', { formatId: format.id });
+      }
+      streams.push({ kind: 'video', selector: videoSelector, bytes: null });
+      if (audioSelector) streams.push({ kind: 'audio', selector: audioSelector, bytes: null });
+    }
+
     return {
-      videoFormats: [],
-      audioFormats: [],
-      limitations: [
-        'Instagram does not provide an authorized API that returns downloadable media streams.',
-        'Metadata can be shown via the official oEmbed API, but MediaDock will not scrape private endpoints to obtain a file.',
-      ],
+      transport: 'ytdlp',
+      url: content.canonicalUrl,
+      container: format.container,
+      hasAudio: format.hasAudio,
+      requiresMux: Boolean(format.requiresMux),
+      audioOutput: format.audioOutput ?? null,
+      streams,
+      ytdlp: { url: content.canonicalUrl, selector: parsed.videoSelector },
+      allowedHosts: ['*.cdninstagram.com', '*.fbcdn.net', '*.instagram.com'],
     };
   }
 
-  async getAuthorizedMediaSource() {
-    throw new UnsupportedError(
-      'Instagram downloads are not supported: no authorized public API exposes Instagram media streams. MediaDock does not scrape or bypass platform controls.',
-      { platform: this.platform, capability: 'download' },
-    );
-  }
-
   getProviderCapabilities() {
+    const engineAvailable = this.ytdlp?.cachedStatus?.available === true;
+    const engineEnabled = this.ytdlp?.enabled === true;
     const hasToken = Boolean(this.config.INSTAGRAM_OEMBED_TOKEN);
+    const limitations = [];
+
+    if (!engineAvailable) {
+      limitations.push(
+        engineEnabled
+          ? 'Instagram downloads are temporarily unavailable because the media engine did not start.'
+          : 'Instagram downloads need the media engine enabled on this server.',
+      );
+    }
+    if (!hasToken && !engineAvailable) {
+      limitations.push('Public post details also need the media engine; no metadata source is configured.');
+    }
+    limitations.push('Private, login-only and story content is never accessed. Only public posts and reels can be processed.');
+    limitations.push('Process only media you own or have permission to download.');
+
     return {
       platform: this.platform,
       displayName: this.displayName,
       enabled: true,
-      metadata: hasToken,
-      metadataSource: hasToken ? 'instagram-oembed' : 'none',
-      formatDiscovery: false,
-      download: false,
-      audioOnly: false,
-      merge: false,
-      limitations: [
-        hasToken
-          ? 'Metadata is available through the official oEmbed API. Downloading is not.'
-          : 'Metadata requires INSTAGRAM_OEMBED_TOKEN; without it, Instagram URLs cannot be inspected.',
-        'No authorized public API exposes Instagram media streams, so downloads are not offered at all.',
-        'Browser scraping and private endpoints are deliberately not implemented.',
-      ],
+      requiresEngine: true,
+      metadata: engineAvailable || hasToken,
+      metadataSource: engineAvailable ? 'instagram-engine' : hasToken ? 'instagram-oembed' : 'none',
+      formatDiscovery: engineAvailable,
+      download: engineAvailable,
+      audioOnly: engineAvailable,
+      merge: engineAvailable,
+      limitations,
     };
   }
 }

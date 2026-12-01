@@ -44,7 +44,11 @@ services:
         value: 1
       # Stream engine is off by default: without yt-dlp the API stays in honest metadata-only mode.
       - key: ENABLE_YTDLP
-        value: false
+        value: false        # flip to true only after installing yt-dlp (see DEPLOYMENT.md §3)
+      - key: YTDLP_PATH
+        value: yt-dlp        # PATH lookup; no .exe assumption on Linux
+      - key: AUDIO_OUTPUT_FORMATS
+        value: m4a,mp3
       - key: YOUTUBE_API_KEY
         sync: false          # optional, official Data API v3 key
       - key: INSTAGRAM_OEMBED_TOKEN
