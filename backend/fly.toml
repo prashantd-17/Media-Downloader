@@ -1,0 +1,59 @@
+# Fly.io deployment for the MediaDock API (API + in-process worker).
+#
+# Why this file exists: the API is a long-lived Node process that owns an in-memory job store and a
+# background worker, writes finished files to a real temp directory, and serves them as ranged
+# downloads. That shape needs a container host with a persistent process and disk — not a serverless
+# platform (see docs/DEPLOYMENT.md § Vercel and other serverless platforms).
+#
+# First deploy:
+#   fly launch --no-deploy --copy-config --dockerfile Dockerfile --name mediadock-api
+#   fly volumes create mediadock_data --size 10 --region bom
+#   fly secrets set CORS_ORIGINS=https://your-frontend.example YOUTUBE_API_KEY=... \
+#                    INSTAGRAM_OEMBED_TOKEN=...
+#   fly deploy
+#
+# The machine count is pinned to one on purpose: JobStore and MemoryQueue live in process memory, so
+# a second instance would accept a job on one machine and 404 the poll or download on another.
+
+app = 'mediadock-api'
+primary_region = 'bom'
+
+[build]
+  dockerfile = 'Dockerfile'
+
+[env]
+  NODE_ENV = 'production'
+  HOST = '0.0.0.0'
+  PORT = '8080'
+  TEMP_DIR = '/data/temp'
+  LOG_LEVEL = 'info'
+  # The engine and its JavaScript runtime are baked into the image (see Dockerfile).
+  ENABLE_YTDLP = 'true'
+  YTDLP_PATH = 'yt-dlp'
+  YTDLP_JS_RUNTIMES = 'node'
+
+[[mounts]]
+  # Finished files are written and served from here; keep the volume larger than
+  # MAX_FILE_SIZE_BYTES + JOB_CONCURRENCY * the largest expected output.
+  source = 'mediadock_data'
+  destination = '/data'
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  # Never stop the machine: it is also the worker. A stopped machine loses in-flight jobs and the
+  # store that describes them.
+  auto_stop_machines = false
+  auto_start_machines = true
+  min_machines_running = 1
+  [http_service.concurrency]
+    type = 'requests'
+    # Video downloads are long-lived; keep a generous concurrency on a single machine instead of
+    # scaling out (which the in-memory job store cannot survive).
+    soft_limit = 40
+    hard_limit = 80
+
+[[vm]]
+  memory = '2gb'
+  cpu_kind = 'shared'
+  cpus = 2

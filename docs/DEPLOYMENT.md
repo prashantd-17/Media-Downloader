@@ -164,6 +164,9 @@ to trace a user report to a log line.
 
 ## 4. Deploying to Render
 
+Render is one option; §5b covers the same image on Cloud Run and Fly.io, and explains why a
+serverless platform (Vercel) cannot host the download pipeline.
+
 `render.yaml` at the repository root is a blueprint that creates both services. It is written for
 Render's **free** tier so nothing is mandatory-paid; the caveats are listed after the table.
 
@@ -235,6 +238,64 @@ containers together for local use.
 > **Unverified:** the Docker images build from the same Node/npm/FFmpeg stack used in this
 > repository, but they were not published to or exercised on a remote registry in this workspace.
 > The commands above are the intended usage; treat cloud registry hosting as your own step.
+
+---
+
+## 5b. Deploying the API to a container host (Cloud Run / Fly.io)
+
+Render is the default and works; this section is the equivalent path for any host that runs the
+`backend/Dockerfile` as a **long-lived container**. Both configs are checked in:
+
+| Host | File | Disk for `TEMP_DIR` |
+| --- | --- | --- |
+| Fly.io | `backend/fly.toml` | A real volume (`mediadock_data` → `/data`). Best fit: arbitrary output sizes. |
+| Cloud Run | `backend/cloudrun-service.yaml` | Memory-backed filesystem. Keep `MAX_FILE_SIZE_BYTES` below the instance memory. |
+
+Two rules apply to **every** host that runs this image, and they are the reason a single instance is
+configured everywhere:
+
+1. **CPU must stay allocated outside requests.** The worker keeps downloading after `POST /api/jobs`
+   has returned. On Cloud Run that means `run.googleapis.com/cpu-throttling: "false"`; on Fly it means
+   `auto_stop_machines = false` with `min_machines_running = 1`. Without this, jobs appear to hang.
+2. **Exactly one instance.** `JobStore` and `MemoryQueue` are in process memory, so a load-balanced
+   second instance answers a poll or download for a job it has never seen (`404 JOB_NOT_FOUND`). Both
+   configs pin `maxScale: 1`. Scaling out requires an external job store; that is a separate change,
+   not a config flag.
+
+Checklist after the first deploy:
+
+```bash
+# 1. Health + capability report from inside the platform (or your laptop, publicly).
+curl -fsS https://<api-host>/api/health | jq '.checks.ytdlp, .checks.ffmpeg'
+
+# 2. Prove the engine can actually resolve a real video, with the diagnostics HTTP never returns.
+<platform> exec … -- npm run doctor -- --inspect https://www.youtube.com/watch?v=<id>
+
+# 3. End-to-end: create a job, follow it, download, and verify the bytes are playable.
+curl -fsS -X POST https://<api-host>/api/jobs -H 'content-type: application/json' \
+  -d '{"url":"<url>","formatId":"<id from inspect>"}'
+ffprobe -v error -show_entries format=duration -of default=nw=1 output.mp4
+```
+
+Point the frontend at the API with `window.__MEDIADOCK_CONFIG__.apiBaseUrl` (or the nginx
+`MEDIADOCK_API_BASE_URL` proxy), and add the exact frontend origin to `CORS_ORIGINS`.
+
+### Vercel and other serverless platforms
+
+Vercel Functions cannot host this API end to end. The limits that block it are not tuning problems:
+
+| Requirement | Serverless limit |
+| --- | --- |
+| `GET /api/jobs/:id/download` streams the finished file | 4.5 MB request/response body cap — a 720p clip is far larger |
+| `JobStore`/`MemoryQueue` are in process memory, worker runs in-process | Stateless, scale-to-zero, many instances: create → poll → download land on different instances |
+| Downloads may run `DOWNLOAD_TIMEOUT_MS` (10 min default) | 300 s default cap (800 s on Pro) |
+| `yt-dlp` is a Python program plus a JS runtime | Node runtime has no Python; a bundled static binary plus FFmpeg must fit the function size limit |
+
+Running **only** `/api/health` + `/api/media/inspect` on Vercel is technically possible (it is
+stateless and short-lived), but it splits the product across two hosts and needs a second base URL in
+the frontend, a bundled `yt-dlp`/FFmpeg binary, and CORS for both origins. Use it only as a deliberate
+hybrid — never as the whole backend. Full serverless would require Blob storage for output files and
+an external job store: a rewrite of the job pipeline, not a deployment change.
 
 ---
 
