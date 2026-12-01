@@ -1,0 +1,67 @@
+<section class="platforms md-section" id="platforms" aria-labelledby="md-platforms-heading">
+  <div class="md-page">
+    <header class="md-section__head">
+      <p class="md-eyebrow">Supported platforms</p>
+      <h2 class="md-section__title" id="md-platforms-heading">Two platforms, done properly</h2>
+      <p class="md-section__lede">
+        Paste a link from either one. We only show what each platform actually allows us to hand you.
+      </p>
+    </header>
+
+    @if (loading()) {
+      <div class="platforms__grid" aria-hidden="true">
+        @for (placeholder of [1, 2]; track placeholder) {
+          <div class="platform-card platform-card--skeleton">
+            <div class="md-skeleton" style="width: 2.5rem; height: 2.5rem; border-radius: 12px"></div>
+            <div class="md-skeleton" style="width: 40%; height: 1rem; margin-top: 1rem"></div>
+            <div class="md-skeleton" style="width: 85%; height: 0.75rem; margin-top: 0.6rem"></div>
+          </div>
+        }
+      </div>
+    } @else if (failed()) {
+      <div class="platforms__error" role="status">
+        <md-icon name="alert" [size]="16" />
+        <p>We couldn’t check which platforms are available.</p>
+        <button type="button" class="md-btn md-btn--secondary" (click)="retry()">
+          <md-icon name="refresh" [size]="14" />
+          Try again
+        </button>
+      </div>
+    } @else {
+      <div class="platforms__grid">
+        @for (card of cards(); track card.platform) {
+          <article class="platform-card" [attr.data-state]="card.state" [attr.data-testid]="'platform-' + card.platform">
+            <div class="platform-card__top">
+              <span class="platform-card__icon" [attr.data-platform]="card.platform">
+                <md-icon [name]="card.icon" [size]="19" />
+              </span>
+              <div class="platform-card__identity">
+                <h3 class="platform-card__name">{{ card.name }}</h3>
+                <span
+                  class="md-chip"
+                  [class.md-chip--success]="card.state === 'ready'"
+                  [class.md-chip--warning]="card.state === 'limited'"
+                >{{ card.stateLabel }}</span>
+              </div>
+            </div>
+
+            <p class="platform-card__description">{{ card.description }}</p>
+
+            @if (card.formats.length) {
+              <ul class="platform-card__formats">
+                @for (format of card.formats; track format) {
+                  <li>
+                    <md-icon name="check" [size]="12" />
+                    {{ format }}
+                  </li>
+                }
+              </ul>
+            } @else {
+              <p class="platform-card__note">Downloads are switched off on this server right now.</p>
+            }
+          </article>
+        }
+      </div>
+    }
+  </div>
+</section>

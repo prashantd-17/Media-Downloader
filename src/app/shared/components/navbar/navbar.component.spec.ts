@@ -28,8 +28,9 @@ describe('NavbarComponent', () => {
 
   it('links to the in-page sections', () => {
     const links = Array.from(fixture.nativeElement.querySelectorAll('.navbar__links a')) as HTMLAnchorElement[];
-    expect(links.map((link) => link.textContent?.trim())).toEqual(['Home', 'Platforms', 'How it works', 'About']);
-    expect(links[1].getAttribute('href')).toContain('platforms');
+    expect(links.map((link) => link.textContent?.trim())).toEqual(['Platforms', 'How it works', 'FAQ']);
+    expect(links[0].getAttribute('href')).toContain('platforms');
+    expect(links[2].getAttribute('href')).toContain('faq');
   });
 
   it('toggles the theme and announces the change', () => {

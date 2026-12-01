@@ -1,17 +1,39 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
   <head>
     <meta charset="utf-8" />
-    <title>MediaDock — Your media. Your format. Your control.</title>
+    <title>MediaDock — Save YouTube and Instagram videos in the quality you want</title>
     <base href="/" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta
       name="description"
-      content="MediaDock is a streamlined workspace for inspecting and processing authorized media. See the formats a source actually offers, then process them with FFmpeg."
+      content="Paste a YouTube or Instagram link, choose your quality, and download the file. No account, no app — just a clean browser workflow."
     />
-    <meta name="color-scheme" content="light dark" />
-    <meta name="theme-color" content="#f4f1ea" />
-    <link rel="icon" type="image/x-icon" href="favicon.ico" />
+    <meta name="color-scheme" content="dark light" />
+    <meta name="theme-color" content="#08090b" />
+    <meta name="format-detection" content="telephone=no" />
+
+    <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+    <link rel="alternate icon" type="image/x-icon" href="favicon.ico" />
+    <link rel="apple-touch-icon" href="favicon.svg" />
+
+    <link rel="preload" href="fonts/inter-latin-wght.woff2" as="font" type="font/woff2" crossorigin />
+
+    <!-- Apply the stored theme before first paint so the app never flashes the wrong ground. -->
+    <script>
+      (function () {
+        try {
+          var stored = localStorage.getItem('mediadock.theme');
+          document.documentElement.setAttribute(
+            'data-theme',
+            stored === 'light' || stored === 'dark' ? stored : 'dark',
+          );
+        } catch (error) {
+          document.documentElement.setAttribute('data-theme', 'dark');
+        }
+      })();
+    </script>
+
     <link rel="preload" href="config.js" as="script" />
   </head>
   <body>

@@ -9,32 +9,34 @@ import { IconComponent } from '../../shared/components/icon/icon.component';
   template: `
     <section class="not-found md-page" aria-labelledby="md-404-heading">
       <p class="md-eyebrow">Error 404</p>
-      <h1 class="not-found__title" id="md-404-heading">That route is not docked here.</h1>
+      <h1 class="not-found__title" id="md-404-heading">This page isn’t here</h1>
       <p class="not-found__body">
-        The page you requested does not exist. The workspace is a single page — start from the hero
-        input on the home page.
+        The link may be out of date. Everything MediaDock does starts on the home page — paste a video
+        link there and you are one step away.
       </p>
-      <a class="md-button md-button--accent" routerLink="/">
-        <md-icon name="arrow-right" [size]="15" />
-        Back to the workspace
+      <a class="md-btn md-btn--primary" routerLink="/">
+        <md-icon name="arrow-right" [size]="16" />
+        Back to MediaDock
       </a>
     </section>
   `,
   styles: `
     .not-found {
-      padding-block: var(--md-space-9);
-      max-width: 56ch;
+      display: grid;
+      justify-items: start;
+      gap: 0.75rem;
+      padding-block: var(--md-space-8);
+      max-width: 52ch;
     }
 
     .not-found__title {
       font-size: var(--md-text-2xl);
-      margin-top: 0.4rem;
     }
 
     .not-found__body {
-      margin-block: var(--md-space-4) var(--md-space-5);
+      margin-bottom: var(--md-space-3);
       color: var(--md-muted);
-      line-height: 1.65;
+      line-height: 1.7;
     }
   `,
 })

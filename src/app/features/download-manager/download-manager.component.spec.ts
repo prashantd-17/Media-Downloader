@@ -14,7 +14,7 @@ class NotificationStub {
   error(message: string, detail?: string) { this.messages.push({ kind: 'error', message, detail }); return 3; }
   success(message: string, detail?: string) { this.messages.push({ kind: 'success', message, detail }); return 4; }
   dismiss() { /* no-op */ }
-  clear() { /* no-op */ }
+  clear() { this.messages = []; }
 }
 
 describe('DownloadManagerComponent', () => {
@@ -33,107 +33,124 @@ describe('DownloadManagerComponent', () => {
       ],
     });
     fixture = TestBed.createComponent(DownloadManagerComponent);
+    fixture.detectChanges();
   });
 
-  function detect(): HTMLElement {
+  function render(): HTMLElement {
     fixture.detectChanges();
     return fixture.nativeElement;
   }
 
   it('renders nothing until a job exists', () => {
-    const element = detect();
-    expect(element.querySelector('[data-testid="download-manager"]')).toBeNull();
+    expect(fixture.nativeElement.querySelector('[data-testid="download-manager"]')).toBeNull();
   });
 
-  it('restores an in-flight job after a reload', () => {
-    detect();
-    expect(jobs.restoreCalls).toBe(1);
-  });
+  it('shows the server-provided percentage and byte count, never its own estimate', () => {
+    jobs.pushJob(jobFixture());
+    const element = render();
 
-  it('shows the server-provided stage and percentage, never its own estimate', () => {
-    jobs.pushJob(jobFixture({ status: 'downloading', stageLabel: 'Downloading from source', progress: { percent: 42, bytes: 12_000, totalBytes: 48_000 } }));
-    const element = detect();
-
-    expect(element.textContent).toContain('Downloading from source');
+    expect(element.textContent).toContain('Example media title');
+    expect(element.textContent).toContain('1080p');
     expect(element.querySelector('[data-testid="progress-percent"]')?.textContent).toBe('42%');
     expect(element.textContent).toContain('11.7 KB received');
+    expect(element.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('42');
   });
 
-  it('renders a stage track that combines picture and sound only for muxed formats', () => {
-    jobs.pushJob(jobFixture({ format: { ...jobFixture().format!, kind: 'video+audio' } }));
-    let element = detect();
-    // Plain language in the UI: no "mux", no tool names.
-    expect(element.textContent).toContain('Combining picture and sound');
+  it('names the six steps a download goes through', () => {
+    jobs.pushJob(jobFixture({ status: 'merging', stage: 'merging' }));
+    const element = render();
+    const steps = Array.from(element.querySelectorAll('.step')).map((step) => step.textContent?.trim() ?? '');
 
-    jobs.pushJob(jobFixture({ format: { ...jobFixture().format!, kind: 'audio' } }));
-    element = detect();
-    expect(element.textContent).not.toContain('Combining picture and sound');
+    expect(steps).toEqual([
+      'Preparing your download',
+      'Finding the selected quality',
+      'Downloading your media',
+      'Preparing your file',
+      'Checking your file',
+      'Download ready',
+    ]);
+    const current = element.querySelector('.step[data-state="current"]');
+    expect(current?.textContent).toContain('Preparing your file');
+    expect(element.querySelector('.step[data-state="done"]')?.textContent).toContain('Preparing your download');
   });
 
   it('offers cancellation while the job can be cancelled', () => {
-    jobs.pushJob(jobFixture({ actions: { canCancel: true, canDownload: false } }));
-    const element = detect();
-    const cancel = element.querySelector('[data-testid="cancel-button"]') as HTMLButtonElement;
+    jobs.pushJob(jobFixture());
+    const element = render();
+
+    const cancel = element.querySelector('[data-testid="cancel-button"]') as HTMLButtonElement | null;
     expect(cancel).toBeTruthy();
-
-    cancel.click();
-
+    cancel?.click();
+    fixture.detectChanges();
     expect(jobs.cancelCalls).toBe(1);
     expect(notifications.messages.some((entry) => entry.kind === 'info')).toBe(true);
   });
 
   it('reports a cancel failure without pretending the job stopped', () => {
     jobs.cancelResult = new ApiRequestError('Job already finished', 'JOB_NOT_CANCELLABLE', 409);
-    jobs.pushJob(jobFixture({ actions: { canCancel: true, canDownload: false } }));
-    detect();
+    jobs.pushJob(jobFixture());
+    render();
 
     (fixture.nativeElement.querySelector('[data-testid="cancel-button"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
 
-    expect(notifications.messages.at(-1)).toMatchObject({ kind: 'error', detail: 'Job already finished' });
+    expect(notifications.messages.at(-1)).toMatchObject({ kind: 'error' });
   });
 
-  it('shows the failure code and offers a clean restart', () => {
+  it('translates a failure into plain language and still allows a retry', () => {
     jobs.pushJob(
       jobFixture({
         status: 'failed',
-        stage: 'failed',
-        error: { code: 'FFMPEG_FAILED', message: 'The media pipeline failed.', details: { stage: 'merging' } },
+        stage: 'merging',
+        error: { code: 'FFMPEG_FAILED', message: 'The media pipeline failed.' },
         actions: { canCancel: false, canDownload: false },
       }),
     );
-    const element = detect();
+    const element = render();
+    const card = element.querySelector('[data-testid="job-error"]');
 
-    expect(element.querySelector('[data-testid="job-error"]')?.textContent).toContain('The media pipeline failed.');
-    expect(element.querySelector('[data-testid="job-error"]')?.textContent).toContain('FFMPEG_FAILED');
-    expect(element.querySelector('[data-testid="job-error"]')?.textContent).toContain('merging');
-    expect(element.textContent).toContain('Temporary files for this job were removed.');
+    expect(card?.textContent).toContain('We couldn’t prepare your file. Please try another quality.');
+    // The raw code is never part of the customer-facing message.
+    expect(card?.querySelector('h2')?.textContent).not.toContain('FFMPEG_FAILED');
+    // It stays available behind an optional disclosure for support.
+    expect(card?.textContent).toContain('Support details');
+    expect(card?.textContent).toContain('FFMPEG_FAILED');
+    expect(element.textContent).toContain('Nothing was kept on the server');
 
     (element.querySelector('[data-testid="retry-button"]') as HTMLButtonElement).click();
     expect(jobs.resetCalls).toBe(1);
   });
 
   it('states plainly that a cancelled job left no files', () => {
-    jobs.pushJob(jobFixture({ status: 'cancelled', stage: 'cancelled', actions: { canCancel: false, canDownload: false } }));
-    const element = detect();
-    expect(element.querySelector('[data-testid="job-cancelled"]')?.textContent).toContain('files were deleted');
+    jobs.pushJob(
+      jobFixture({ status: 'cancelled', stage: 'cancelled', actions: { canCancel: false, canDownload: false } }),
+    );
+    const element = render();
+    expect(element.querySelector('[data-testid="job-cancelled"]')?.textContent).toContain('Download cancelled');
+    expect(element.textContent).toContain('temporary files were deleted');
   });
 
   it('presents a verified result with real file facts', () => {
     jobs.pushJob(completedJob());
-    const element = detect();
+    const element = render();
     const result = element.querySelector('[data-testid="job-complete"]');
+
+    expect(result?.textContent).toContain('Your download is ready!');
     expect(result?.textContent).toContain('Example media title [1080p].mp4');
     expect(result?.textContent).toContain('100 MB');
-    expect(result?.textContent).toContain('mp4');
-    expect(result?.textContent).toContain('video + audio');
-    expect(element.textContent).toContain('expires in');
+    expect(result?.textContent).toContain('6:12');
+    // The container shown after completion is the produced file's, not the requested one.
+    expect(result?.textContent).toContain('1080p · MP4');
+    expect(element.textContent).toContain('Available for');
+    expect(element.querySelector('[role="progressbar"]')).toBeNull();
   });
 
   it('downloads through the service and saves the blob under the server file name', () => {
     jobs.pushJob(completedJob());
-    const element = detect();
+    const element = render();
 
     (element.querySelector('[data-testid="download-button"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
 
     expect(jobs.downloadCalls).toBe(1);
     expect(jobs.savedBlobs).toHaveLength(1);
@@ -144,33 +161,31 @@ describe('DownloadManagerComponent', () => {
   it('surfaces a download failure instead of claiming success', () => {
     jobs.downloadResult = new ApiRequestError('The file expired.', 'JOB_EXPIRED', 410);
     jobs.pushJob(completedJob());
-    detect();
+    const element = render();
 
-    (fixture.nativeElement.querySelector('[data-testid="download-button"]') as HTMLButtonElement).click();
+    (element.querySelector('[data-testid="download-button"]') as HTMLButtonElement).click();
     fixture.detectChanges();
 
     expect(jobs.savedBlobs).toHaveLength(0);
-    expect(notifications.messages.at(-1)).toMatchObject({ kind: 'error', detail: 'The file expired.' });
+    expect(notifications.messages.at(-1)).toMatchObject({ kind: 'error' });
+    expect(notifications.messages.at(-1)?.message).toContain('expired');
     expect((fixture.nativeElement.querySelector('[data-testid="download-button"]') as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it('tells the user when the live stream degraded to polling', () => {
+  it('offers "download another" and clears the job', () => {
+    jobs.pushJob(completedJob());
+    const element = render();
+
+    (element.querySelector('[data-testid="another-button"]') as HTMLButtonElement).click();
+    expect(jobs.resetCalls).toBe(1);
+  });
+
+  it('tells the user when updates slow down or stop', () => {
     jobs.pushJob(jobFixture());
     jobs.connection.set('polling');
-    const element = detect();
-    expect(element.textContent).toContain('polling the API for progress');
-  });
+    expect(render().textContent).toContain('Updating a little slower than usual');
 
-  it('tells the user when contact with the API was lost', () => {
-    jobs.pushJob(jobFixture());
     jobs.connection.set('error');
-    const element = detect();
-    expect(element.textContent).toContain('Lost contact with the API');
-  });
-
-  it('hides the progress bar once the job is terminal', () => {
-    jobs.pushJob(completedJob());
-    const element = detect();
-    expect(element.querySelector('[data-testid="progress-percent"]')).toBeNull();
+    expect(render().textContent).toContain('We lost contact with the server');
   });
 });

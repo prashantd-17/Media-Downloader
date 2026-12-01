@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, HostListener, inject, signal } from '@angular/core';
 import { RouterLink, RouterLinkActive } from '@angular/router';
 import { IconComponent } from '../icon/icon.component';
+import { BrandComponent } from '../brand/brand.component';
 import { ThemeService } from '../../../core/services/theme.service';
 
 interface NavLink {
@@ -9,10 +10,11 @@ interface NavLink {
   fragment: string;
 }
 
+/** Compact sticky header: brand, three in-page destinations, theme switch, mobile sheet. */
 @Component({
   selector: 'md-navbar',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [RouterLink, RouterLinkActive, IconComponent],
+  imports: [RouterLink, RouterLinkActive, IconComponent, BrandComponent],
   templateUrl: './navbar.component.html',
   styleUrl: './navbar.component.scss',
 })
@@ -23,10 +25,9 @@ export class NavbarComponent {
   readonly mobileOpen = signal(false);
 
   readonly links: NavLink[] = [
-    { label: 'Home', path: '/', fragment: 'top' },
     { label: 'Platforms', path: '/', fragment: 'platforms' },
     { label: 'How it works', path: '/', fragment: 'how-it-works' },
-    { label: 'About', path: '/', fragment: 'about' },
+    { label: 'FAQ', path: '/', fragment: 'faq' },
   ];
 
   toggleTheme(): void {

@@ -19,43 +19,51 @@ import { ChangeDetectionStrategy, Component, computed, input } from '@angular/co
       [attr.aria-label]="label()"
       [class.is-indeterminate]="indeterminate()"
     >
-      <div class="fill" [style.width.%]="indeterminate() ? 30 : percent()"></div>
+      <div class="fill" [style.width.%]="indeterminate() ? 25 : percent()"></div>
     </div>
   `,
   styles: `
     .track {
       position: relative;
       width: 100%;
-      height: 4px;
-      background: var(--md-surface-sunken);
-      border-radius: 999px;
+      height: 6px;
+      background: var(--md-surface-hover);
+      border-radius: var(--md-radius-pill);
       overflow: hidden;
     }
 
     .fill {
       height: 100%;
-      background: var(--md-accent);
       border-radius: inherit;
-      transition: width var(--md-duration-slow) var(--md-ease);
+      background: linear-gradient(90deg, var(--md-accent-press), var(--md-accent));
+      transition: width var(--md-duration-slow) var(--md-ease-out);
     }
 
     .track.is-indeterminate .fill {
-      animation: slide 1.4s var(--md-ease) infinite;
+      animation: md-indeterminate 1.5s var(--md-ease) infinite;
     }
 
-    @keyframes slide {
-      0% { transform: translateX(-40%); }
-      100% { transform: translateX(340%); }
+    @keyframes md-indeterminate {
+      0% {
+        transform: translateX(-120%);
+      }
+      100% {
+        transform: translateX(420%);
+      }
     }
 
     @media (prefers-reduced-motion: reduce) {
-      .track.is-indeterminate .fill { animation: none; width: 100%; opacity: 0.4; }
+      .track.is-indeterminate .fill {
+        animation: none;
+        width: 100%;
+        opacity: 0.35;
+      }
     }
   `,
 })
 export class ProgressBarComponent {
   readonly percent = input.required<number>();
-  readonly label = input('Processing progress');
+  readonly label = input('Download progress');
 
   readonly indeterminate = computed(() => !Number.isFinite(this.percent()) || this.percent() <= 0);
 }

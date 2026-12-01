@@ -12,14 +12,21 @@ describe('ThemeService', () => {
     localStorage.clear();
   });
 
-  it('defaults to light when the OS has no dark preference', () => {
+  it('is dark-first on a first visit, whatever the operating system prefers', () => {
     const original = window.matchMedia;
-    (window as unknown as { matchMedia: undefined }).matchMedia = undefined;
+    document.documentElement.setAttribute('data-theme', 'dark');
 
     try {
+      // Even an OS that prefers light gets the product's own dark identity on first run.
+      (window as unknown as { matchMedia: unknown }).matchMedia = (query: string) => ({
+        matches: false,
+        media: query,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+      });
       const service = TestBed.inject(ThemeService);
-      expect(service.theme()).toBe('light');
-      expect(document.documentElement.getAttribute('data-theme')).toBe('light');
+      expect(service.theme()).toBe('dark');
+      expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
     } finally {
       (window as unknown as { matchMedia: unknown }).matchMedia = original;
     }
@@ -34,13 +41,14 @@ describe('ThemeService', () => {
 
   it('toggles, applies and persists', () => {
     const service = TestBed.inject(ThemeService);
-    const next = service.toggle();
-    expect(next).toBe('dark');
-    expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
-    expect(localStorage.getItem('mediadock.theme')).toBe('dark');
+    expect(service.theme()).toBe('dark');
 
     expect(service.toggle()).toBe('light');
+    expect(document.documentElement.getAttribute('data-theme')).toBe('light');
     expect(localStorage.getItem('mediadock.theme')).toBe('light');
+
+    expect(service.toggle()).toBe('dark');
+    expect(localStorage.getItem('mediadock.theme')).toBe('dark');
   });
 
   it('ignores an unknown stored value', () => {

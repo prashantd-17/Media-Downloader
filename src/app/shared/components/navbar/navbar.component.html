@@ -1,16 +1,7 @@
 <header class="navbar" role="banner">
   <div class="navbar__inner md-page">
-    <a class="brand" routerLink="/" (click)="closeMenu()" aria-label="MediaDock home">
-      <span class="brand__mark" aria-hidden="true">
-        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6">
-          <path d="M4 6.5h16M4 12h10M4 17.5h13" stroke-linecap="round" />
-          <circle cx="18.5" cy="12" r="2.4" fill="currentColor" stroke="none" />
-        </svg>
-      </span>
-      <span class="brand__text">
-        <span class="brand__name">MediaDock</span>
-        <span class="brand__tag">media utility</span>
-      </span>
+    <a class="navbar__brand" routerLink="/" (click)="closeMenu()" aria-label="MediaDock home">
+      <md-brand />
     </a>
 
     <nav class="navbar__links" aria-label="Primary">
@@ -28,7 +19,7 @@
     <div class="navbar__actions">
       <button
         type="button"
-        class="icon-button"
+        class="md-icon-btn"
         (click)="toggleTheme()"
         [attr.aria-label]="theme() === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'"
         [attr.aria-pressed]="theme() === 'dark'"
@@ -39,7 +30,7 @@
 
       <button
         type="button"
-        class="icon-button navbar__menu-button"
+        class="md-icon-btn navbar__menu-button"
         (click)="toggleMenu()"
         [attr.aria-expanded]="mobileOpen()"
         aria-controls="md-mobile-nav"
@@ -52,11 +43,12 @@
   </div>
 
   @if (mobileOpen()) {
-    <div class="navbar__mobile" id="md-mobile-nav">
+    <div class="navbar__sheet" id="md-mobile-nav">
       <nav aria-label="Mobile">
+        <a class="navbar__sheet-link" routerLink="/" fragment="home" (click)="closeMenu()">Home</a>
         @for (link of links; track link.label) {
           <a
-            class="navbar__mobile-link"
+            class="navbar__sheet-link"
             [routerLink]="link.path"
             [fragment]="link.fragment"
             (click)="closeMenu()"

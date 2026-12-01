@@ -1,13 +1,16 @@
 <a class="md-skip-link" href="#main-content">Skip to content</a>
 
-<md-navbar />
+<div class="md-shell">
+  <md-navbar />
 
-<main id="main-content" role="main">
-  <router-outlet />
-</main>
+  <main id="main-content" role="main">
+    <router-outlet />
+  </main>
 
-<md-footer />
+  <md-footer />
+</div>
+
 <md-toast-container />
 
-<!-- Polite announcements for screen readers (theme changes, clipboard results). -->
+<!-- Polite announcements for screen readers (theme changes, clipboard results, job stages). -->
 <div id="md-live-region" class="md-sr-only" role="status" aria-live="polite"></div>

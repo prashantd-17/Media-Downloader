@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, OnInit, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, OnInit, computed, inject, signal, viewChild } from '@angular/core';
 import { Subscription } from 'rxjs';
 import { IconComponent } from '../../shared/components/icon/icon.component';
 import { MediaInspectorComponent } from '../media-inspector/media-inspector.component';
@@ -14,11 +14,11 @@ import { PlatformService } from '../../core/services/platform.service';
 import { MediaInspection } from '../../models/media.model';
 import { MediaFormat } from '../../models/format.model';
 import { ApiRequestError } from '../../models/api-response.model';
-import { formatBytes } from '../../shared/format';
+import { explainError, supportReference } from '../../shared/errors';
 
 /**
- * Page shell and the only place where inspection and job creation are triggered.
- * Children stay presentational; services own transport.
+ * The whole product on one page: hero input, result workspace, supported platforms, how it works
+ * and the FAQ. Inspection and job creation live here; children stay presentational.
  */
 @Component({
   selector: 'md-home-page',
@@ -38,9 +38,11 @@ import { formatBytes } from '../../shared/format';
 export class HomePage implements OnInit {
   private readonly media = inject(MediaService);
   private readonly notifications = inject(NotificationService);
-  readonly platformService = inject(PlatformService);
   private readonly destroyRef = inject(DestroyRef);
+  readonly platformService = inject(PlatformService);
   readonly jobs = inject(JobService);
+
+  readonly inspector = viewChild(MediaInspectorComponent);
 
   readonly inspecting = signal(false);
   readonly inspection = signal<MediaInspection | null>(null);
@@ -48,38 +50,26 @@ export class HomePage implements OnInit {
   readonly lastUrl = signal<string | null>(null);
 
   readonly preparing = computed(() => this.jobs.creating());
-  readonly downloadManagerVisible = computed(() => this.jobs.job() !== null);
-  readonly hasResult = computed(() => this.inspection() !== null);
-
-  /** Plain-language service state — never a binary name or a version string. */
-  readonly engineLabel = computed(() => {
-    const health = this.platformService.health();
-    if (!health) return 'checking service…';
-    const report = health.capabilities;
-    if (report) {
-      if (report.downloadAvailable) return 'downloads ready';
-      return 'descriptions only';
-    }
-    const engine = health.checks?.mediaEngine;
-    if (!engine) return 'checking service…';
-    if (engine.available) return 'downloads ready';
-    return engine.enabled ? 'downloads paused' : 'descriptions only';
+  readonly hasJob = computed(() => this.jobs.job() !== null);
+  /** A job that has not reached a final state yet — during this time the chooser is hidden. */
+  readonly activeJob = computed(() => {
+    const job = this.jobs.job();
+    return !!job && !['completed', 'failed', 'cancelled'].includes(job.status);
   });
-
-  readonly engineReady = computed(() => {
-    const report = this.platformService.health()?.capabilities;
-    if (report) return report.downloadAvailable;
-    return this.platformService.health()?.checks?.mediaEngine?.available === true;
-  });
-
-  readonly errorCode = computed(() => this.inspectError()?.code ?? null);
+  /** The preview and format chooser only make sense when no download is running. */
+  readonly showWorkbench = computed(() => this.inspection() !== null && !this.activeJob());
+  readonly hasWorkspace = computed(
+    () => this.inspecting() || this.inspection() !== null || this.inspectError() !== null || this.hasJob(),
+  );
+  readonly failure = computed(() => (this.inspectError() ? explainError(this.inspectError()) : null));
+  readonly supportRef = computed(() => supportReference(this.inspectError()));
 
   private inspectionSubscription: Subscription | null = null;
 
-  formatBytes = formatBytes;
-
   ngOnInit(): void {
     this.platformService.load();
+    // A reload during a download must not lose the job: the server keeps it for its TTL.
+    this.jobs.restoreIfPresent();
     this.destroyRef.onDestroy(() => this.inspectionSubscription?.unsubscribe());
   }
 
@@ -89,6 +79,7 @@ export class HomePage implements OnInit {
     this.inspectError.set(null);
     this.lastUrl.set(url);
     this.jobs.reset();
+    this.scrollToWorkspace();
 
     this.inspectionSubscription?.unsubscribe();
     this.inspectionSubscription = this.media.inspect(url).subscribe({
@@ -97,18 +88,14 @@ export class HomePage implements OnInit {
         this.inspecting.set(false);
         if (!inspection.downloadable) {
           this.notifications.warning(
-            'This item cannot be processed on this deployment.',
-            inspection.limitations[0] ?? 'No downloadable formats were reported by the source.',
-          );
-        } else {
-          this.notifications.success(
-            `${inspection.platformLabel} item inspected.`,
-            `${inspection.formats.length} video and ${inspection.audioOptions.length} audio option(s) reported.`,
+            'Nothing to download here',
+            inspection.limitations[0] ?? 'This post does not include a downloadable video.',
           );
         }
       },
       error: (error: unknown) => {
-        const apiError = error instanceof ApiRequestError ? error : new ApiRequestError('Inspection failed.', 'UNKNOWN', 0);
+        const apiError =
+          error instanceof ApiRequestError ? error : new ApiRequestError('Inspection failed.', 'UNKNOWN', 0);
         this.inspecting.set(false);
         this.inspection.set(null);
         this.inspectError.set(apiError);
@@ -122,16 +109,11 @@ export class HomePage implements OnInit {
     if (!url || this.preparing()) return;
 
     this.jobs.create(url, format.id).subscribe({
-      next: () => {
-        this.notifications.info('Job queued.', 'Progress below is reported live by the server.');
-        this.scrollToWorkspace();
-      },
+      next: () => this.scrollToJob(),
       error: (error: unknown) => {
         const apiError = error as ApiRequestError;
-        this.notifications.error(
-          'The job could not be started.',
-          apiError?.message ?? 'The API rejected the request.',
-        );
+        const friendly = explainError(apiError);
+        this.notifications.error(friendly.title, friendly.message);
       },
     });
   }
@@ -141,11 +123,39 @@ export class HomePage implements OnInit {
     if (url) this.onInspect(url);
   }
 
+  /** Clears the result and puts the cursor back in the link field. */
+  onChangeLink(): void {
+    this.inspectionSubscription?.unsubscribe();
+    this.inspection.set(null);
+    this.inspectError.set(null);
+    this.inspecting.set(false);
+    this.jobs.reset();
+    this.inspector()?.clear();
+    this.scrollToTop();
+    this.inspector()?.focus();
+  }
+
   scrollToWorkspace(): void {
     if (typeof document === 'undefined') return;
     const workspace = document.getElementById('workspace');
     if (workspace && typeof workspace.scrollIntoView === 'function') {
       workspace.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }
+
+  private scrollToJob(): void {
+    if (typeof document === 'undefined') return;
+    const job = document.getElementById('job');
+    if (job && typeof job.scrollIntoView === 'function') {
+      job.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }
+
+  private scrollToTop(): void {
+    if (typeof document === 'undefined') return;
+    const hero = document.getElementById('home');
+    if (hero && typeof hero.scrollIntoView === 'function') {
+      hero.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
   }
 }

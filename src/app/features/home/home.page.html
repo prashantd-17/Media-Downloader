@@ -1,299 +1,156 @@
-<div class="home" id="top">
+<div class="home" id="home">
   <!-- ==================== HERO ==================== -->
   <section class="hero" aria-labelledby="md-hero-heading">
-    <div class="hero__grid md-page">
-      <div class="hero__copy">
-        <p class="md-eyebrow hero__eyebrow">
-          <span class="hero__dot" aria-hidden="true"></span>
-          Authorized media workspace
-        </p>
-        <h1 class="hero__title" id="md-hero-heading">
-          Your media.<br />
-          Your format.<br />
-          <em>Your control.</em>
-        </h1>
-        <p class="hero__lede">
-          A streamlined workspace for processing and managing authorized media. Inspect what a
-          source really offers, then prepare it with a real pipeline — downloads, conversion and
-          verification included.
-        </p>
+    <div class="hero__inner md-page">
+      <p class="hero__badge">
+        <span class="hero__badge-dot" aria-hidden="true"></span>
+        Works with YouTube &amp; Instagram
+      </p>
+
+      <h1 class="hero__title" id="md-hero-heading">
+        Your videos.<br />
+        <span class="hero__title-accent">Ready to save.</span>
+      </h1>
+
+      <p class="hero__lede">
+        Paste a video link, choose your quality, and download in a few simple steps.
+      </p>
+
+      <div class="hero__input">
+        <md-media-inspector [loading]="inspecting()" (inspectUrl)="onInspect($event)" />
       </div>
 
-      <div class="hero__panel">
-        <md-media-inspector
-          [loading]="inspecting()"
-          [serverError]="inspectError()?.message ?? null"
-          (inspectUrl)="onInspect($event)"
-        />
-
-        <dl class="hero__facts">
-          <div>
-            <dt>Pipeline</dt>
-            <dd>check → download → prepare → verify</dd>
-          </div>
-          <div>
-            <dt>Engine</dt>
-            <dd class="hero__engine" [class.hero__engine--off]="!engineReady()">{{ engineLabel() }}</dd>
-          </div>
-          <div>
-            <dt>Max file</dt>
-            <dd>{{ formatBytes(platformService.health()?.limits?.maxFileSizeBytes) }}</dd>
-          </div>
-        </dl>
-
-        <p class="hero__disclaimer">
-          <md-icon name="shield" [size]="13" />
-          <span>
-            MediaDock does not bypass DRM, paywalls, private-content controls or authentication.
-            Process only media you own or are authorised to download.
-          </span>
-        </p>
-      </div>
+      <ul class="hero__trust" aria-label="What you can expect">
+        <li><md-icon name="check" [size]="14" /> No account needed</li>
+        <li><md-icon name="check" [size]="14" /> Straight from your browser</li>
+        <li><md-icon name="check" [size]="14" /> Video and audio options</li>
+      </ul>
     </div>
   </section>
 
   <!-- ==================== WORKSPACE ==================== -->
-  <section class="workspace md-page" id="workspace" aria-labelledby="md-workspace-heading">
-    <h2 class="md-sr-only" id="md-workspace-heading">Processing workspace</h2>
+  @if (hasWorkspace()) {
+    <section class="workspace md-page" id="workspace" aria-labelledby="md-workspace-heading">
+      <h2 class="md-sr-only" id="md-workspace-heading">Your download</h2>
 
-    @if (inspecting()) {
-      <div class="workspace__skeleton" aria-hidden="true" data-testid="inspect-skeleton">
-        <div class="skeleton-card">
-          <div class="md-skeleton" style="height: 11rem"></div>
-          <div class="skeleton-card__body">
-            <div class="md-skeleton" style="width: 30%; height: 0.7rem"></div>
-            <div class="md-skeleton" style="width: 70%; height: 1.4rem; margin-top: 0.7rem"></div>
-            <div class="md-skeleton" style="width: 45%; height: 0.8rem; margin-top: 0.5rem"></div>
+      @if (inspecting()) {
+        <div class="loading-card md-card" aria-hidden="true" data-testid="inspect-skeleton">
+          <div class="loading-card__thumb md-skeleton"></div>
+          <div class="loading-card__body">
+            <div class="md-skeleton" style="width: 5rem; height: 0.6rem"></div>
+            <div class="md-skeleton" style="width: 70%; height: 1.15rem; margin-top: 0.8rem"></div>
+            <div class="md-skeleton" style="width: 40%; height: 0.75rem; margin-top: 0.6rem"></div>
           </div>
         </div>
-        <p class="workspace__skeleton-note md-mono">Inspecting source…</p>
-      </div>
-    }
+        <p class="loading-card__note" role="status">Reading the video details…</p>
+      }
 
-    @if (inspectError() && !inspecting()) {
-      <div class="workspace__error" role="alert" data-testid="inspect-error">
-        <md-icon name="alert" [size]="18" />
-        <div>
-          <p class="workspace__error-title">{{ inspectError()?.message }}</p>
-          @if (inspectError()?.code === 'UNSUPPORTED_CAPABILITY' || inspectError()?.code === 'UNSUPPORTED_PROVIDER') {
-            <p class="workspace__error-hint">
-              Downloads from this platform are switched off on this server. The platform matrix
-              below shows what is available right now.
-            </p>
-          } @else {
-            <p class="workspace__error-hint">
-              Check the link, then try again. Nothing was downloaded and no files were kept.
-            </p>
-          }
-          @if (inspectError()?.code) {
-            <details class="workspace__error-tech" data-testid="inspect-error-technical">
-              <summary>Technical details</summary>
-              <dl>
-                <div><dt>Reference</dt><dd class="md-mono">{{ inspectError()?.code }}</dd></div>
-                @if (inspectError()?.requestId) {
-                  <div><dt>Request</dt><dd class="md-mono">{{ inspectError()?.requestId }}</dd></div>
+      @if (failure(); as problem) {
+        @if (!inspecting()) {
+          <div class="failure md-card" role="alert" data-testid="inspect-error" [attr.data-tone]="problem.tone">
+            <span class="failure__icon" aria-hidden="true">
+              <md-icon [name]="problem.tone === 'warning' ? 'info' : 'alert'" [size]="18" />
+            </span>
+            <div class="failure__body">
+              <h3 class="failure__title">{{ problem.title }}</h3>
+              <p class="failure__message">{{ problem.message }}</p>
+              @if (problem.hint) {
+                <p class="failure__hint">{{ problem.hint }}</p>
+              }
+
+              <div class="failure__actions">
+                @if (problem.canRetry) {
+                  <button type="button" class="md-btn md-btn--secondary" (click)="onRetryInspect()">
+                    <md-icon name="refresh" [size]="15" />
+                    Try again
+                  </button>
                 }
-              </dl>
-            </details>
-          }
-          <button type="button" class="md-button md-button--ghost workshop-retry" (click)="onRetryInspect()">
-            <md-icon name="refresh" [size]="14" />
-            Try again
-          </button>
-        </div>
-      </div>
-    }
+                <button type="button" class="md-btn md-btn--quiet" (click)="onChangeLink()">
+                  Use a different link
+                </button>
+              </div>
 
-    @if (inspection(); as result) {
-      <div class="workspace__result" data-testid="inspection-result">
-        <div class="workspace__label">
-          <span class="md-eyebrow">01 — Source</span>
-          <span class="workspace__badge md-tag" [class.md-tag--success]="result.downloadable" [class.md-tag--warning]="!result.downloadable">
-            {{ result.downloadable ? 'processable' : 'not processable' }}
-          </span>
-        </div>
-
-        <md-media-preview [inspection]="result" />
-
-        <md-format-selector
-          [inspection]="result"
-          [preparing]="preparing()"
-          (prepare)="onPrepare($event)"
-        />
-
-        <md-download-manager />
-
-        @if (!downloadManagerVisible()) {
-          <p class="workspace__hint">
-            <md-icon name="arrow-down" [size]="13" />
-            Choose a format and select “Prepare download” to start a job.
-          </p>
+              <details class="failure__support" data-testid="inspect-error-technical">
+                <summary>Support details</summary>
+                <p class="md-mono">
+                  Reference {{ supportRef().code }}
+                  @if (supportRef().requestId) {
+                    · {{ supportRef().requestId }}
+                  }
+                </p>
+              </details>
+            </div>
+          </div>
         }
-      </div>
-    } @else if (!inspecting() && !inspectError()) {
-      <div class="workspace__empty">
-        <p class="workspace__empty-title">No media loaded</p>
-        <p class="workspace__empty-body">
-          Paste a link above. MediaDock will report the metadata it can retrieve, the formats the
-          source actually exposes, and whether those formats can be processed on this server.
-        </p>
-        <ul class="workspace__steps">
-          <li><span class="md-mono">01</span> Validate the link and identify the platform</li>
-          <li><span class="md-mono">02</span> Retrieve authorized metadata and real stream formats</li>
-          <li><span class="md-mono">03</span> Prepare the file, check it, then download</li>
-        </ul>
-      </div>
-    }
-  </section>
+      }
+
+      @if (inspection(); as result) {
+        @if (showWorkbench()) {
+          <div class="workbench" data-testid="inspection-result">
+            <div class="workbench__media">
+              <md-media-preview [inspection]="result" />
+              <button type="button" class="workbench__change" (click)="onChangeLink()">
+                <md-icon name="link" [size]="14" />
+                Change link
+              </button>
+            </div>
+
+            <md-format-selector
+              class="workbench__formats"
+              [inspection]="result"
+              [preparing]="preparing()"
+              (prepare)="onPrepare($event)"
+            />
+          </div>
+        }
+      }
+
+      <md-download-manager />
+    </section>
+  }
 
   <md-platforms />
 
   <!-- ==================== HOW IT WORKS ==================== -->
-  <section class="how md-page" id="how-it-works" aria-labelledby="md-how-heading">
-    <header class="how__header">
-      <p class="md-eyebrow">02 — Method</p>
-      <h2 class="how__title" id="md-how-heading">How it works</h2>
-      <p class="how__intro">
-        No fake progress bars, no invented resolutions. Each step below maps to something the
-        backend actually does, in order.
-      </p>
-    </header>
-
-    <ol class="how__steps">
-      <li class="step">
-        <span class="step__index md-mono">01</span>
-        <h3 class="step__title">Inspect</h3>
-        <p class="step__body">
-          The link is checked before anything else happens, and only the platform it belongs to is
-          asked about it. Details and format options are read from the source at request time —
-          never assumed.
-        </p>
-      </li>
-      <li class="step">
-        <span class="step__index md-mono">02</span>
-        <h3 class="step__title">Queue</h3>
-        <p class="step__body">
-          Choosing a format starts a job you can follow and cancel. Only your browser can read its
-          progress or fetch the finished file, and temporary files are removed when the window
-          closes.
-        </p>
-      </li>
-      <li class="step">
-        <span class="step__index md-mono">03</span>
-        <h3 class="step__title">Process</h3>
-        <p class="step__body">
-          Media is written straight to disk instead of being held in memory. Picture and sound are
-          combined without re-encoding the picture, and real transfer data drives the percentage
-          you see.
-        </p>
-      </li>
-      <li class="step">
-        <span class="step__index md-mono">04</span>
-        <h3 class="step__title">Verify & deliver</h3>
-        <p class="step__body">
-          The finished file is opened and checked — right type, right picture, right sound, sensible
-          length — before it is offered. Anything that fails the check is deleted, not downloaded.
-        </p>
-      </li>
-    </ol>
-  </section>
-
-  <!-- ==================== FORMAT GUIDE ==================== -->
-  <section class="formats md-page" id="formats" aria-labelledby="md-formats-heading">
-    <div class="formats__layout">
-      <header>
-        <p class="md-eyebrow">03 — Reference</p>
-        <h2 class="formats__title" id="md-formats-heading">What the rows mean</h2>
-        <p class="formats__intro">
-          Each row is one real stream or one lossless combination of two. Nothing is a placeholder.
+  <section class="how md-section" id="how-it-works" aria-labelledby="md-how-heading">
+    <div class="md-page">
+      <header class="md-section__head how__head">
+        <p class="md-eyebrow">How it works</p>
+        <h2 class="md-section__title" id="md-how-heading">Three steps, no setup</h2>
+        <p class="md-section__lede">
+          MediaDock reads the qualities the source actually publishes — nothing is upscaled, invented
+          or watermarked.
         </p>
       </header>
 
-      <div class="formats__table" role="table" aria-label="Format row reference">
-        <div class="formats__row formats__row--head" role="row">
-          <span role="columnheader">Field</span>
-          <span role="columnheader">Meaning</span>
-        </div>
-        <div class="formats__row" role="row">
-          <span role="cell" class="md-mono">resolution</span>
-          <span role="cell">Pixel height reported by the source, e.g. 720p. Absent when the source does not report it.</span>
-        </div>
-        <div class="formats__row" role="row">
-          <span role="cell" class="md-mono">av</span>
-          <span role="cell">Single stream that already carries both video and audio.</span>
-        </div>
-        <div class="formats__row" role="row">
-          <span role="cell">combined</span>
-          <span role="cell">Video-only stream paired with a separate audio stream and combined on the server.</span>
-        </div>
-        <div class="formats__row" role="row">
-          <span role="cell" class="md-mono">no audio</span>
-          <span role="cell">The source publishes this stream without audio. The output will be silent by design.</span>
-        </div>
-        <div class="formats__row" role="row">
-          <span role="cell" class="md-mono">~ size</span>
-          <span role="cell">Approximate size from the source. A tilde always means estimated, never measured.</span>
-        </div>
-        <div class="formats__row" role="row">
-          <span role="cell" class="md-mono">unavailable</span>
-          <span role="cell">Exceeds this server’s file-size limit or cannot be fetched; it is shown, not hidden.</span>
-        </div>
-      </div>
+      <ol class="steps">
+        <li class="step">
+          <span class="step__icon" aria-hidden="true"><md-icon name="link" [size]="18" /></span>
+          <h3 class="step__title">Paste your link</h3>
+          <p class="step__body">
+            Copy a YouTube or Instagram link and paste it into the box above. We check it and show you
+            what the video is before anything is downloaded.
+          </p>
+        </li>
+        <li class="step">
+          <span class="step__icon" aria-hidden="true"><md-icon name="layers" [size]="18" /></span>
+          <h3 class="step__title">Choose your format</h3>
+          <p class="step__body">
+            Pick a video quality or an audio-only file. Every option in the list is one the source
+            really offers — the sizes shown come from the video itself.
+          </p>
+        </li>
+        <li class="step">
+          <span class="step__icon" aria-hidden="true"><md-icon name="download" [size]="18" /></span>
+          <h3 class="step__title">Download your file</h3>
+          <p class="step__body">
+            Follow the progress, then save the finished file. Your browser handles the download just
+            like any other file.
+          </p>
+        </li>
+      </ol>
     </div>
   </section>
 
   <md-faq />
-
-  <!-- ==================== ABOUT ==================== -->
-  <section class="about md-page" id="about" aria-labelledby="md-about-heading">
-    <div class="about__layout">
-      <header>
-        <p class="md-eyebrow">06 — About</p>
-        <h2 class="about__title" id="md-about-heading">Built like a tool, not a landing page</h2>
-      </header>
-      <div class="about__body">
-        <p>
-          MediaDock is an Angular 21 frontend over an Express 5 API with a modular provider
-          architecture. Source adapters are isolated: one platform being unavailable never affects
-          another. Media work runs with hard timeouts, concurrency limits
-          and temporary-storage cleanup.
-        </p>
-        <p>
-          Progress, formats and verification results all originate on the server. The interface has
-          no synthetic progress, no hardcoded quality ladder and no per-platform special cases
-          duplicated in the client.
-        </p>
-        <ul class="about__stack">
-          <li class="md-tag">Angular 21 · standalone</li>
-          <li class="md-tag">RxJS signals</li>
-          <li class="md-tag">Express 5 · Zod</li>
-          <li class="md-tag">MP4 · WebM · M4A · MP3</li>
-          <li class="md-tag">Server-Sent Events</li>
-          <li class="md-tag">Vitest · node:test</li>
-        </ul>
-      </div>
-    </div>
-  </section>
-
-  <!-- ==================== RESPONSIBLE USE ==================== -->
-  <section class="notice md-page" id="responsible-use" aria-labelledby="md-notice-heading">
-    <div class="notice__card">
-      <div class="notice__icon"><md-icon name="lock" [size]="18" /></div>
-      <div>
-        <h2 class="notice__title" id="md-notice-heading">Responsible use</h2>
-        <p class="notice__body">
-          Only process media you own, that is licensed for reuse, or that the platform explicitly
-          permits you to download. MediaDock will not defeat technical protection measures, private
-          content, paid access or geographic restrictions, and it reports those limits instead of
-          circumventing them. You remain responsible for complying with each platform’s terms and
-          with copyright law in your jurisdiction.
-        </p>
-        <p class="notice__meta md-mono">
-          <md-icon name="shield" [size]="12" /> temporary storage only ·
-          <md-icon name="clock" [size]="12" /> jobs expire automatically ·
-          <md-icon name="lock" [size]="12" /> capability-token protected
-        </p>
-      </div>
-    </div>
-  </section>
 </div>

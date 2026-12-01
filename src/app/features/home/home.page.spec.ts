@@ -7,7 +7,7 @@ import { JobService } from '../../core/services/job.service';
 import { PlatformService } from '../../core/services/platform.service';
 import { NotificationService } from '../../core/services/notification.service';
 import { JobServiceStub, MediaServiceStub, PlatformServiceStub } from '../../testing/test-doubles';
-import { healthReport, inspection, job as jobFixture } from '../../testing/fixtures';
+import { inspection, job as jobFixture } from '../../testing/fixtures';
 import { MediaInspection } from '../../models/media.model';
 import { ApiRequestError } from '../../models/api-response.model';
 
@@ -62,31 +62,39 @@ describe('HomePage', () => {
     return fixture.nativeElement;
   }
 
-  it('renders the hero, workspace, platform matrix and responsible-use notice', () => {
+  it('opens with the headline, the link field and the trust row', () => {
     const element = create();
-    expect(element.textContent).toContain('Your media.');
-    expect(element.textContent).toContain('Your format.');
-    expect(element.textContent).toContain('Your control.');
-    expect(element.textContent).toContain('Authorized media workspace');
+
+    expect(element.textContent).toContain('Your videos.');
+    expect(element.textContent).toContain('Ready to save.');
+    expect(element.textContent).toContain('Paste a video link, choose your quality');
     expect(element.querySelector('[data-testid="inspector-form"]')).toBeTruthy();
-    expect(element.querySelector('#platforms')).toBeTruthy();
-    expect(element.textContent).toContain('Responsible use');
+    expect(element.textContent).toContain('No account needed');
+    // The workspace stays out of the way until there is something to show.
+    expect(element.querySelector('#workspace')).toBeNull();
   });
 
-  it('loads platform capabilities on init', () => {
+  it('loads platform capabilities and restores an unfinished download on init', () => {
     create();
     expect(platform.loadCalls).toBe(1);
+    // A reload mid-download picks the job back up from the server.
+    expect(jobs.restoreCalls).toBe(1);
   });
 
-  it('summarises the engine and server limits from the health report', () => {
+  it('renders the supporting sections without developer jargon', () => {
     const element = create();
-    // Plain language only: no binary names or version strings in the interface.
-    expect(element.textContent).toContain('downloads ready');
+    expect(element.querySelector('#platforms')).toBeTruthy();
+    expect(element.querySelector('#how-it-works')).toBeTruthy();
+    expect(element.querySelector('#faq')).toBeTruthy();
+
+    // No engine versions, no pipeline diagram, no capability matrix.
     expect(element.textContent).not.toContain('2026.11.23');
-    expect(element.textContent).toContain('512 MB');
+    expect(element.textContent).not.toContain('FFmpeg');
+    expect(element.textContent).not.toContain('yt-dlp');
+    expect(element.textContent).not.toContain('512 MB');
   });
 
-  it('inspects a submitted URL and renders the result', () => {
+  it('inspects a submitted URL and shows the preview and format options', () => {
     const element = create();
     component.onInspect('https://www.youtube.com/watch?v=aqz-KE-bpKQ');
     fixture.detectChanges();
@@ -95,7 +103,6 @@ describe('HomePage', () => {
     expect(element.querySelector('[data-testid="inspection-result"]')).toBeTruthy();
     expect(element.querySelector('[data-testid="media-preview"]')).toBeTruthy();
     expect(element.querySelector('[data-testid="format-selector"]')).toBeTruthy();
-    expect(notifications.messages.some((entry) => entry.kind === 'success')).toBe(true);
   });
 
   it('shows a skeleton while the inspection is in flight', () => {
@@ -114,7 +121,7 @@ describe('HomePage', () => {
     expect(element.querySelector('[data-testid="inspection-result"]')).toBeTruthy();
   });
 
-  it('surfaces a structured inspection failure with its code and request id', () => {
+  it('explains an inspection failure in plain language and keeps the reference for support', () => {
     media.inspectResult = new ApiRequestError(
       'Instagram does not expose downloadable streams through an authorized interface.',
       'UNSUPPORTED_CAPABILITY',
@@ -127,17 +134,24 @@ describe('HomePage', () => {
     component.onInspect('https://www.instagram.com/p/abc/');
     fixture.detectChanges();
 
-    const error = element.querySelector('[data-testid="inspect-error"]');
-    expect(error?.textContent).toContain('does not expose downloadable streams');
-    expect(error?.textContent).toContain('UNSUPPORTED_CAPABILITY');
-    expect(error?.textContent).toContain('req_42');
+    const card = element.querySelector('[data-testid="inspect-error"]');
+    expect(card?.textContent).toContain('We couldn’t access this video');
+    // Machine codes never appear in the message the person reads …
+    expect(card?.querySelector('.failure__message')?.textContent).not.toContain('UNSUPPORTED_CAPABILITY');
+    // … but stay behind the optional disclosure.
+    expect(card?.textContent).toContain('Support details');
+    expect(card?.textContent).toContain('UNSUPPORTED_CAPABILITY');
+    expect(card?.textContent).toContain('req_42');
     expect(element.querySelector('[data-testid="inspection-result"]')).toBeNull();
   });
 
-  it('retries the last URL after a failure', () => {
+  it('offers a retry for a temporary failure', () => {
     media.inspectResult = new ApiRequestError('Source unavailable', 'PROVIDER_UNAVAILABLE', 503);
-    create();
+    const element = create();
     component.onInspect('https://youtu.be/aqz-KE-bpKQ');
+    fixture.detectChanges();
+
+    expect(element.querySelector('[data-testid="inspect-error"]')?.textContent).toContain('Try again');
 
     media.inspectResult = inspection();
     component.onRetryInspect();
@@ -157,17 +171,44 @@ describe('HomePage', () => {
     expect(jobs.createCalls).toEqual([
       { url: 'https://www.youtube.com/watch?v=aqz-KE-bpKQ', formatId: 'yt:137+140' },
     ]);
-    expect(notifications.messages.some((entry) => entry.detail?.includes('reported live'))).toBe(true);
+    expect(fixture.nativeElement.querySelector('[data-testid="download-manager"]')).toBeTruthy();
   });
 
-  it('reports a rejected job creation without hiding the reason', () => {
+  it('reports a rejected job creation in plain language', () => {
     jobs.createResult = new ApiRequestError('That format is no longer offered.', 'INVALID_FORMAT', 422);
     create();
     component.onInspect('https://www.youtube.com/watch?v=aqz-KE-bpKQ');
 
     component.onPrepare(inspection().formats[0]);
 
-    expect(notifications.messages.at(-1)).toMatchObject({ kind: 'error', detail: 'That format is no longer offered.' });
+    expect(notifications.messages.at(-1)?.kind).toBe('error');
+    expect(notifications.messages.at(-1)?.message).toBe('That quality is no longer available');
+    expect(notifications.messages.at(-1)?.detail).not.toContain('INVALID_FORMAT');
+  });
+
+  it('hides the chooser while a download is running so a second job cannot be started by accident', () => {
+    create();
+    component.onInspect('https://www.youtube.com/watch?v=aqz-KE-bpKQ');
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('[data-testid="format-selector"]')).toBeTruthy();
+
+    jobs.pushJob(jobFixture({ status: 'downloading' }));
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.querySelector('[data-testid="format-selector"]')).toBeNull();
+    expect(fixture.nativeElement.querySelector('[data-testid="download-manager"]')).toBeTruthy();
+  });
+
+  it('brings the chooser back after the job reaches a final state', () => {
+    create();
+    component.onInspect('https://www.youtube.com/watch?v=aqz-KE-bpKQ');
+    jobs.pushJob(jobFixture({ status: 'downloading' }));
+    fixture.detectChanges();
+
+    jobs.pushJob(jobFixture({ status: 'failed', error: { code: 'TIMEOUT', message: 'timed out' } }));
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.querySelector('[data-testid="format-selector"]')).toBeTruthy();
   });
 
   it('ignores a second prepare while one is already running', () => {
@@ -200,11 +241,10 @@ describe('HomePage', () => {
     fixture.detectChanges();
 
     expect(notifications.messages.at(-1)).toMatchObject({ kind: 'warning' });
-    expect(notifications.messages.at(-1)?.detail).toContain('Instagram does not expose downloadable streams.');
-    expect(fixture.nativeElement.textContent).toContain('not processable');
+    expect(fixture.nativeElement.textContent).toContain('Instagram does not expose downloadable streams');
   });
 
-  it('shows the download manager only once a job exists', () => {
+  it('shows the download panel only once a job exists', () => {
     create();
     component.onInspect('https://youtu.be/aqz-KE-bpKQ');
     fixture.detectChanges();
@@ -213,19 +253,6 @@ describe('HomePage', () => {
     jobs.pushJob(jobFixture());
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('[data-testid="download-manager"]')).toBeTruthy();
-  });
-
-  it('exposes the engine state in plain language when it is disabled', () => {
-    platform.setHealth(
-      healthReport({
-        checks: {
-          ...healthReport().checks,
-          mediaEngine: { enabled: false, available: false, version: null, reason: 'ENABLE_YTDLP is off' },
-        },
-      }),
-    );
-    const element = create();
-    expect(element.textContent).toContain('descriptions only');
   });
 
   it('does not submit while an inspection is already running', () => {
@@ -242,5 +269,17 @@ describe('HomePage', () => {
     component.onInspect('https://youtu.be/aqz-KE-bpKQ');
 
     expect(calls).toBe(0);
+  });
+
+  it('resets the page when the person chooses a different link', () => {
+    create();
+    component.onInspect('https://youtu.be/aqz-KE-bpKQ');
+    fixture.detectChanges();
+
+    component.onChangeLink();
+    fixture.detectChanges();
+
+    expect(component.inspection()).toBeNull();
+    expect(fixture.nativeElement.querySelector('#workspace')).toBeNull();
   });
 });

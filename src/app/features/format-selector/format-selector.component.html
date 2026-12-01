@@ -1,17 +1,19 @@
-<section class="selector" aria-labelledby="md-format-heading" data-testid="format-selector">
-  <header class="selector__header">
-    <div>
-      <p class="md-eyebrow">02 — Format</p>
-      <h3 class="selector__title" id="md-format-heading">Available formats</h3>
-    </div>
-    <div class="tabs" role="tablist" aria-label="Format type">
+<section class="formats" aria-labelledby="md-format-heading" data-testid="format-selector">
+  <header class="formats__head">
+    <h2 class="formats__title" id="md-format-heading">Choose a format</h2>
+
+    <div class="tabs" role="tablist" aria-label="Video or audio">
       <button
         type="button"
         role="tab"
+        id="md-tab-video"
         class="tabs__tab"
+        aria-controls="md-format-panel"
         [class.is-active]="activeTab() === 'video'"
         [attr.aria-selected]="activeTab() === 'video'"
+        [attr.tabindex]="activeTab() === 'video' ? 0 : -1"
         (click)="setTab('video')"
+        (keydown)="onTabKeydown($event)"
         data-testid="tab-video"
       >
         <md-icon name="video" [size]="14" />
@@ -21,10 +23,14 @@
       <button
         type="button"
         role="tab"
+        id="md-tab-audio"
         class="tabs__tab"
+        aria-controls="md-format-panel"
         [class.is-active]="activeTab() === 'audio'"
         [attr.aria-selected]="activeTab() === 'audio'"
+        [attr.tabindex]="activeTab() === 'audio' ? 0 : -1"
         (click)="setTab('audio')"
+        (keydown)="onTabKeydown($event)"
         data-testid="tab-audio"
       >
         <md-icon name="music" [size]="14" />
@@ -34,104 +40,83 @@
     </div>
   </header>
 
-  @if (visibleFormats().length === 0) {
-    <p class="selector__empty" data-testid="formats-empty">
-      <md-icon name="info" [size]="15" />
-      <span>
-        This item has no {{ activeTab() }} option we can produce. We only list formats the source
-        really provides.
-      </span>
-    </p>
-  } @else {
-    <div class="rows" role="radiogroup" [attr.aria-label]="activeTab() === 'video' ? 'Video formats' : 'Audio formats'">
-      @for (format of visibleFormats(); track format.id) {
-        <button
-          type="button"
-          class="row"
-          role="radio"
-          [attr.aria-checked]="selectedId() === format.id"
-          [attr.aria-label]="ariaLabel(format)"
-          [class.is-selected]="selectedId() === format.id"
-          [class.is-disabled]="!format.downloadable"
-          [disabled]="!format.downloadable"
-          (click)="select(format)"
-          [attr.data-format-id]="format.id"
-        >
-          <span class="row__marker" aria-hidden="true"></span>
-
-          <span class="row__primary">
-            <span class="row__resolution" data-testid="format-title">{{ title(format) }}</span>
-            @if (format.notes.length > 0 && selectedId() === format.id) {
-              <span class="row__detail">{{ format.notes[0] }}</span>
-            }
-          </span>
-
-          <span class="row__badges">
-            @for (badge of badges(format); track badge.label) {
-              <span
-                class="md-tag"
-                [class.md-tag--success]="badge.tone === 'success'"
-                [class.md-tag--warning]="badge.tone === 'warning'"
-              >{{ badge.label }}</span>
-            }
-          </span>
-
-          <span class="row__size">{{ size(format) }}</span>
-        </button>
-
-        @if (selectedId() === format.id) {
-          <details class="row__tech" data-testid="format-technical">
-            <summary>Technical details</summary>
-            <dl>
-              @for (row of technical(format); track row.label) {
-                <div>
-                  <dt>{{ row.label }}</dt>
-                  <dd class="md-mono">{{ row.value }}</dd>
-                </div>
-              }
-            </dl>
-            @if (format.notes.length > 0) {
-              <ul class="row__notes">
-                @for (note of format.notes; track note) {
-                  <li>{{ note }}</li>
-                }
-              </ul>
-            }
-          </details>
-        }
-      }
-    </div>
-  }
-
-  <footer class="selector__footer">
-    <div class="selector__summary">
-      @if (selected(); as format) {
-        <span class="md-eyebrow">Selected</span>
-        <span class="selector__selection" data-testid="selected-format">
-          {{ title(format) }} · {{ size(format) }}
+  <div
+    id="md-format-panel"
+    role="tabpanel"
+    [attr.aria-labelledby]="activeTab() === 'video' ? 'md-tab-video' : 'md-tab-audio'"
+  >
+    @if (visibleFormats().length === 0) {
+      <p class="formats__empty" data-testid="formats-empty">
+        <md-icon name="info" [size]="15" />
+        <span>
+          This {{ activeTab() }} option is not available for this item. Try the other tab, or use a
+          different link.
         </span>
-      } @else {
-        <span class="selector__selection selector__selection--muted">Select a format to continue</span>
-      }
-    </div>
+      </p>
+    } @else {
+      <div
+        class="options"
+        role="radiogroup"
+        [attr.aria-label]="activeTab() === 'video' ? 'Video qualities' : 'Audio formats'"
+      >
+        @for (format of visibleFormats(); track format.id; let index = $index) {
+          <button
+            type="button"
+            class="option"
+            role="radio"
+            [attr.aria-checked]="selectedId() === format.id"
+            [attr.aria-label]="ariaLabel(format)"
+            [class.is-selected]="selectedId() === format.id"
+            [class.is-blocked]="!format.downloadable"
+            [disabled]="!format.downloadable"
+            [attr.tabindex]="selectedId() === format.id ? 0 : -1"
+            [attr.data-format-id]="format.id"
+            (click)="select(format)"
+            (keydown)="onKeydown($event, index)"
+          >
+            <span class="option__marker" aria-hidden="true">
+              @if (selectedId() === format.id) {
+                <md-icon name="check" [size]="12" />
+              }
+            </span>
 
-    <div class="selector__actions">
-      @if (prepareBlockedReason()) {
-        <p class="selector__blocked-reason" data-testid="prepare-blocked">{{ prepareBlockedReason() }}</p>
+            <span class="option__text">
+              <span class="option__quality" data-testid="format-title">{{ quality(format) }}</span>
+              <span class="option__sub">{{ subtitle(format) }}</span>
+            </span>
+
+            <span class="option__tail">
+              <span class="option__size">{{ size(format) }}</span>
+              @if (unavailable(format); as reason) {
+                <span class="option__blocked">{{ reason }}</span>
+              }
+            </span>
+          </button>
+        }
+      </div>
+    }
+  </div>
+
+  <footer class="formats__footer">
+    <p class="formats__summary" data-testid="selected-format">{{ summaryLine() }}</p>
+
+    <div class="formats__cta">
+      @if (prepareBlockedReason() && !canPrepare()) {
+        <p class="formats__blocked" data-testid="prepare-blocked">{{ prepareBlockedReason() }}</p>
       }
       <button
         type="button"
-        class="md-button md-button--accent"
+        class="md-btn md-btn--primary md-btn--lg formats__button"
         [disabled]="!canPrepare() || preparing()"
         (click)="onPrepare()"
         data-testid="prepare-button"
       >
         @if (preparing()) {
-          <md-icon name="loader" [size]="15" class="spin" />
-          <span>Starting</span>
+          <md-icon name="loader" [size]="16" class="md-spin" />
+          <span>{{ preparedLabel() }}</span>
         } @else {
-          <md-icon name="zap" [size]="15" />
-          <span>Prepare download</span>
+          <md-icon name="download" [size]="17" />
+          <span>{{ preparedLabel() }}</span>
         }
       </button>
     </div>

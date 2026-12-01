@@ -47,7 +47,7 @@ describe('MediaInspectorComponent', () => {
   it('renders a labelled, accessible input with a submit action', () => {
     const input: HTMLInputElement = fixture.nativeElement.querySelector('[data-testid="url-input"]');
     const label = fixture.nativeElement.querySelector('label[for="md-url-input"]');
-    expect(label?.textContent).toContain('Media link');
+    expect(label?.textContent).toContain('Video link');
     expect(input.type).toBe('url');
     expect(fixture.nativeElement.querySelector('[data-testid="inspect-button"]')).toBeTruthy();
   });
@@ -60,7 +60,7 @@ describe('MediaInspectorComponent', () => {
     fixture.detectChanges();
 
     expect(emitted).toEqual([]);
-    expect(fixture.nativeElement.textContent).toContain('A media link is required.');
+    expect(fixture.nativeElement.textContent).toContain('Please enter a valid video link.');
   });
 
   it('rejects a malformed link instead of sending it to the API', () => {
@@ -72,7 +72,7 @@ describe('MediaInspectorComponent', () => {
     fixture.detectChanges();
 
     expect(emitted).toEqual([]);
-    expect(fixture.nativeElement.textContent).toContain('Enter a full link starting with https://');
+    expect(fixture.nativeElement.textContent).toContain('look like a link');
   });
 
   it('emits the trimmed link exactly as typed for a valid URL', () => {
@@ -101,7 +101,7 @@ describe('MediaInspectorComponent', () => {
 
     typeUrl('https://www.instagram.com/p/abc/');
     expect(fixture.nativeElement.querySelector('[data-testid="detected-platform"]')?.textContent).toContain('Instagram link detected');
-    expect(fixture.nativeElement.querySelector('[data-testid="detected-platform"]')?.textContent).toContain('metadata only');
+    expect(fixture.nativeElement.querySelector('[data-testid="detected-platform"]')?.textContent).toContain('Read-only');
   });
 
   it('marks Instagram as metadata-only when the adapter cannot download', () => {
@@ -124,7 +124,7 @@ describe('MediaInspectorComponent', () => {
 
     typeUrl('https://www.instagram.com/p/abc/');
     const badge = fixture.nativeElement.querySelector('[data-testid="detected-platform"]');
-    expect(badge?.textContent).toContain('metadata only');
+    expect(badge?.textContent).toContain('Read-only');
   });
 
   it('surfaces the server error text when provided', () => {
@@ -144,7 +144,7 @@ describe('MediaInspectorComponent', () => {
     const paste: HTMLButtonElement = fixture.nativeElement.querySelector('[data-testid="paste-button"]');
     expect(submit.disabled).toBe(true);
     expect(paste.disabled).toBe(true);
-    expect(submit.textContent).toContain('Inspecting');
+    expect(submit.textContent).toContain('Checking');
   });
 
   it('pastes from the clipboard and submits automatically', async () => {
@@ -158,7 +158,8 @@ describe('MediaInspectorComponent', () => {
     fixture.detectChanges();
 
     expect(emitted).toEqual(['https://youtu.be/aqz-KE-bpKQ']);
-    expect(notifications.messages.some((entry) => entry.kind === 'info')).toBe(true);
+    // Pasting a link is enough: it fills the field and starts the check.
+    expect(notifications.messages.some((entry) => entry.kind === 'warning')).toBe(false);
   });
 
   it('explains a blocked clipboard instead of failing silently', async () => {
