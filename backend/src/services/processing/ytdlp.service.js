@@ -50,25 +50,44 @@ export class YtDlpService {
       const version = stdout.trim().split('\n')[0] || null;
       return { available: true, version, checked: true, reason: null, enabled: true };
     } catch (error) {
-      this.logger?.warn?.('yt-dlp probe failed', { binaryPath: this.binaryPath, error });
-      return {
-        available: false,
-        version: null,
-        checked: true,
-        reason: error.code === 'ENOENT' ? 'yt-dlp executable not found on PATH' : error.message,
-        enabled: true,
-      };
+      this.logger?.warn?.('yt-dlp probe failed', { binaryPath: this.binaryPath, code: error.code, message: error.message });
+      // Carry the actionable part of a launch failure into /api/health and `npm run doctor`.
+      const reason = error?.details?.hint
+        ?? (error?.code === 'ENOENT' ? 'yt-dlp executable not found on PATH' : error?.message ?? 'The media engine is unavailable.');
+      return { available: false, version: null, checked: true, reason, enabled: true };
     }
   }
 
-  async #run(args, { timeoutMs = this.timeoutMs, signal, onStdoutLine, cwd } = {}) {
+  /**
+   * Runs the engine, retrying once from the process working directory when the OS refuses the
+   * requested `cwd`. Windows in particular can reject a perfectly valid directory (permissions,
+   * a path that is still being created, a synced folder), and the engine itself does not need it:
+   * every path we hand it is absolute.
+   */
+  async #run(args, options = {}) {
+    const binaryPath = assertSpawnableEngine(this.binaryPath);
+    try {
+      return await this.#spawnOnce(binaryPath, args, options);
+    } catch (error) {
+      const cwdRejected = error?.code === 'ENGINE_UNAVAILABLE'
+        && options.cwd
+        && ['ENOENT', 'EPERM', 'EINVAL', 'UNKNOWN', 'EACCES'].includes(error.details?.osCode);
+      if (!cwdRejected) throw error;
+      this.logger?.warn?.('media engine could not start in the job directory; retrying from the default directory', {
+        osCode: error.details?.osCode,
+      });
+      return this.#spawnOnce(binaryPath, args, { ...options, cwd: undefined });
+    }
+  }
+
+  async #spawnOnce(binaryPath, args, { timeoutMs = this.timeoutMs, signal, onStdoutLine, cwd } = {}) {
     const started = Date.now();
     return new Promise((resolve, reject) => {
       let child;
       try {
-        child = spawn(this.binaryPath, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+        child = spawn(binaryPath, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
       } catch (error) {
-        reject(error);
+        reject(engineStartFailure(error, binaryPath));
         return;
       }
 
@@ -121,7 +140,10 @@ export class YtDlpService {
         if (stderr.length > 64 * 1024) stderr = stderr.slice(-32 * 1024);
       });
 
-      child.on('error', (error) => finish(reject, error));
+      // A spawn failure (missing binary, permissions, an unsupported shim) is a server-side
+      // condition, not a provider one: classify it instead of letting a raw OS error surface as
+      // an anonymous internal failure.
+      child.on('error', (error) => finish(reject, engineStartFailure(error, binaryPath)));
       child.on('close', (code) => {
         signal?.removeEventListener?.('abort', onAbort);
         this.logger?.debug?.('yt-dlp finished', {
@@ -285,6 +307,56 @@ function findProducedFile(workDir, baseName) {
     });
   }
   return files[0];
+}
+
+/**
+ * Rejects binary paths that cannot be executed safely.
+ *
+ * On Windows, `.cmd`/`.bat` wrappers can only be launched through a shell, and MediaDock never
+ * builds shell command strings (a media-derived value must never be able to become a shell token).
+ * The official `yt-dlp.exe` from pip/scoop or the standalone release works as-is.
+ *
+ * @param {string} binaryPath
+ * @param {NodeJS.Platform} [platform]
+ */
+export function assertSpawnableEngine(binaryPath, platform = process.platform) {
+  const value = String(binaryPath ?? '').trim();
+  if (!value) {
+    throw new ProviderError('The media engine is not configured on this server.', {
+      code: 'ENGINE_NOT_CONFIGURED',
+      details: { hint: 'Set YTDLP_PATH (or install yt-dlp on PATH) and ENABLE_YTDLP=true.' },
+      retryable: false,
+    });
+  }
+  if (platform === 'win32' && /\.(cmd|bat)$/i.test(value)) {
+    throw new ProviderError('The media engine is configured as a .cmd/.bat shim, which cannot be started safely.', {
+      code: 'ENGINE_CONFIGURATION',
+      details: {
+        configuredPath: value,
+        hint: 'Point YTDLP_PATH at yt-dlp.exe (pip or the standalone release) instead of a batch shim.',
+      },
+      retryable: false,
+    });
+  }
+  return value;
+}
+
+/** Turns a Node spawn error into an honest, classified failure. */
+export function engineStartFailure(error, binaryPath) {
+  const osCode = error?.code ?? 'UNKNOWN';
+  const hints = {
+    ENOENT: 'The configured engine executable was not found. Check YTDLP_PATH or that yt-dlp is on PATH.',
+    EACCES: 'The engine executable is not executable by this user.',
+    EPERM: 'The operating system refused to start the engine process.',
+    EINVAL: 'The configured engine path cannot be executed directly.',
+    UNKNOWN: 'The operating system refused to start the engine process.',
+  };
+  return new ProviderError('The media engine could not be started on this server.', {
+    code: 'ENGINE_UNAVAILABLE',
+    details: { osCode, hint: hints[osCode] ?? hints.UNKNOWN },
+    cause: error,
+    retryable: false,
+  });
 }
 
 /** Maps yt-dlp stderr into a stable, user-facing error taxonomy. */

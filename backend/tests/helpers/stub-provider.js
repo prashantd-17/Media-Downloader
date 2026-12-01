@@ -106,6 +106,8 @@ export class StubProvider extends MediaProvider {
   }
 
   async getAuthorizedMediaSource(content, format) {
+    // A plain (non-AppError) throw, to prove the pipeline keeps the original error and the stage.
+    if (this.behavior.explode) throw new Error('stub exploded on purpose');
     const operation = format.id.split(':').at(-1);
     // Items whose id contains "broken" are served real bytes that are not media, so FFmpeg
     // itself must reject them (exercises the processing-failure path).

@@ -22,7 +22,11 @@ if (args.includes('--version')) {
   process.exit(0);
 }
 
-const scenario = new URL(url).searchParams.get('case') ?? new URL(url).pathname.split('/').pop();
+// Some behaviours are addressed by video id so they survive the provider's URL canonicalisation
+// (extra query parameters are dropped on purpose).
+const BY_ID_SCENARIOS = { premiumvid1: 'premium', formatgone1: 'format-gone', nofile00001: 'nofile' };
+const parsedUrl = new URL(url);
+const scenario = BY_ID_SCENARIOS[parsedUrl.searchParams.get('v') ?? ''] ?? parsedUrl.searchParams.get('case') ?? parsedUrl.pathname.split('/').pop();
 
 if (args.includes('--dump-single-json')) {
   if (scenario === 'private') {
@@ -41,19 +45,30 @@ if (args.includes('--dump-single-json')) {
     process.stdout.write('this is not json\n');
     process.exit(0);
   }
+  const premiumOnly = scenario === 'premium';
+  const premiumFormats = [
+    { format_id: '616', ext: 'webm', vcodec: 'vp09.00.40.08', acodec: 'none', width: 1920, height: 1080, fps: 30, filesize: 1048576, url: 'https://rr1---sn-fake.googlevideo.com/videoplayback?id=616' },
+    { format_id: '139-drc', ext: 'm4a', vcodec: 'none', acodec: 'mp4a.40.2', abr: 48, filesize: 65536, url: 'https://rr1---sn-fake.googlevideo.com/videoplayback?id=139-drc' },
+  ];
   const payload = {
     id: 'fakeid00001',
     title: 'Fake fixture video',
     uploader: 'Fake Channel',
-    duration: 12,
+    // The premium scenario serves the 3-second fixture files, so its metadata must match them or
+    // the duration check would (correctly) fail.
+    duration: premiumOnly ? 3 : 12,
     thumbnail: 'https://i.ytimg.com/vi/fakeid00001/hqdefault.jpg',
-    formats: [
+    formats: (premiumOnly ? [] : [
       { format_id: '137', ext: 'mp4', vcodec: 'avc1.640028', acodec: 'none', width: 1920, height: 1080, fps: 30, filesize: 1048576, url: 'https://rr1---sn-fake.googlevideo.com/videoplayback?id=137' },
       { format_id: '136', ext: 'mp4', vcodec: 'avc1.4d401f', acodec: 'none', width: 1280, height: 720, fps: 30, filesize_approx: 524288, url: 'https://rr1---sn-fake.googlevideo.com/videoplayback?id=136' },
       { format_id: '140', ext: 'm4a', vcodec: 'none', acodec: 'mp4a.40.2', abr: 128, filesize: 131072, url: 'https://rr1---sn-fake.googlevideo.com/videoplayback?id=140' },
+      // YouTube's "Premium" ladder exposes odd ids: 616 (1080p video-only) and 139-drc
+      // (48 kbps DRC audio). They exist to keep the selector parser honest about hyphens.
+      { format_id: '616', ext: 'webm', vcodec: 'vp09.00.40.08', acodec: 'none', width: 1920, height: 1080, fps: 30, filesize: 1048576, url: 'https://rr1---sn-fake.googlevideo.com/videoplayback?id=616' },
+      { format_id: '139-drc', ext: 'm4a', vcodec: 'none', acodec: 'mp4a.40.2', abr: 48, filesize: 65536, url: 'https://rr1---sn-fake.googlevideo.com/videoplayback?id=139-drc' },
       { format_id: '18', ext: 'mp4', vcodec: 'avc1.42001E', acodec: 'mp4a.40.2', width: 640, height: 360, fps: 30, url: 'https://rr1---sn-fake.googlevideo.com/videoplayback?id=18' },
       { format_id: 'sb0', ext: 'mhtml', format_note: 'storyboard', vcodec: 'none', acodec: 'none', url: null },
-    ],
+    ]).concat(premiumOnly ? premiumFormats : []),
   };
   process.stdout.write(`${JSON.stringify(payload)}\n`);
   process.exit(0);
@@ -62,7 +77,10 @@ if (args.includes('--dump-single-json')) {
 if (args.includes('-f')) {
   const selector = args[args.indexOf('-f') + 1] ?? '';
   const templateArg = args[args.indexOf('-o') + 1] ?? '';
-  const outputPath = templateArg.replace('%(ext)s', 'mp4');
+  // Write believable bytes for the selector so the real pipeline (probe → plan → merge) runs.
+  const audioOnly = /^(139|140|251)/.test(selector);
+  const extension = audioOnly ? 'm4a' : 'mp4';
+  const outputPath = templateArg.replace('%(ext)s', extension);
 
   if (scenario === 'format-gone') {
     process.stderr.write(`ERROR: [youtube] abc: Requested format is not available. Use --list-formats\n`);
@@ -85,7 +103,9 @@ if (args.includes('-f')) {
       process.stdout.write(`${PROGRESS_PREFIX} ${Math.round(sent)} ${total} ${total}\n`);
     }
     fs.mkdirSync(path.dirname(outputPath), { recursive: true });
-    fs.writeFileSync(outputPath, Buffer.alloc(2048, 7));
+    const fixtures = path.join(import.meta.dirname);
+    const source = audioOnly ? 'sample-audio.m4a' : 'sample-av.mp4';
+    fs.writeFileSync(outputPath, fs.readFileSync(path.join(fixtures, source)));
     process.exit(0);
   }
 } else {
