@@ -1,0 +1,68 @@
+<header class="navbar" role="banner">
+  <div class="navbar__inner md-page">
+    <a class="brand" routerLink="/" (click)="closeMenu()" aria-label="MediaDock home">
+      <span class="brand__mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6">
+          <path d="M4 6.5h16M4 12h10M4 17.5h13" stroke-linecap="round" />
+          <circle cx="18.5" cy="12" r="2.4" fill="currentColor" stroke="none" />
+        </svg>
+      </span>
+      <span class="brand__text">
+        <span class="brand__name">MediaDock</span>
+        <span class="brand__tag">media utility</span>
+      </span>
+    </a>
+
+    <nav class="navbar__links" aria-label="Primary">
+      @for (link of links; track link.label) {
+        <a
+          class="navbar__link"
+          [routerLink]="link.path"
+          [fragment]="link.fragment"
+          routerLinkActive="is-active"
+          [routerLinkActiveOptions]="{ exact: false }"
+        >{{ link.label }}</a>
+      }
+    </nav>
+
+    <div class="navbar__actions">
+      <button
+        type="button"
+        class="icon-button"
+        (click)="toggleTheme()"
+        [attr.aria-label]="theme() === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'"
+        [attr.aria-pressed]="theme() === 'dark'"
+        data-testid="theme-toggle"
+      >
+        <md-icon [name]="theme() === 'dark' ? 'sun' : 'moon'" [size]="17" />
+      </button>
+
+      <button
+        type="button"
+        class="icon-button navbar__menu-button"
+        (click)="toggleMenu()"
+        [attr.aria-expanded]="mobileOpen()"
+        aria-controls="md-mobile-nav"
+        aria-label="Toggle navigation menu"
+        data-testid="menu-toggle"
+      >
+        <md-icon [name]="mobileOpen() ? 'close' : 'menu'" [size]="18" />
+      </button>
+    </div>
+  </div>
+
+  @if (mobileOpen()) {
+    <div class="navbar__mobile" id="md-mobile-nav">
+      <nav aria-label="Mobile">
+        @for (link of links; track link.label) {
+          <a
+            class="navbar__mobile-link"
+            [routerLink]="link.path"
+            [fragment]="link.fragment"
+            (click)="closeMenu()"
+          >{{ link.label }}</a>
+        }
+      </nav>
+    </div>
+  }
+</header>

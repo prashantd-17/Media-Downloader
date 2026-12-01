@@ -1,0 +1,379 @@
+import { MediaProvider } from './provider.interface.js';
+import { mapYtDlpFormats } from './format.service.js';
+import {
+  MediaUnavailableError,
+  ProviderError,
+  UnsupportedError,
+  UnsupportedUrlError,
+  ValidationError,
+} from '../../utils/errors.js';
+import { fetchJson as defaultFetchJson } from '../../utils/http-client.js';
+
+const YOUTUBE_HOSTS = [
+  'youtube.com',
+  'www.youtube.com',
+  'm.youtube.com',
+  'music.youtube.com',
+  'youtube-nocookie.com',
+  'www.youtube-nocookie.com',
+  'youtu.be',
+];
+
+const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
+const OEMBED_ENDPOINT = 'https://www.youtube.com/oembed';
+const DATA_API_ENDPOINT = 'https://www.googleapis.com/youtube/v3/videos';
+
+/**
+ * Parses any supported YouTube URL form into a canonical identity.
+ * Exported for unit tests; never throws for non-YouTube input (returns null).
+ */
+export function parseYouTubeUrl(input) {
+  let url;
+  try {
+    url = new URL(String(input).trim());
+  } catch {
+    return null;
+  }
+  const host = url.hostname.toLowerCase().replace(/\.$/, '');
+  if (!YOUTUBE_HOSTS.includes(host)) return null;
+
+  const path = url.pathname.replace(/\/+$/, '');
+  let id = null;
+  let kind = 'video';
+
+  if (host === 'youtu.be') {
+    id = path.split('/')[1] ?? null;
+  } else if (path === '/watch') {
+    id = url.searchParams.get('v');
+  } else {
+    const match = path.match(/^\/(shorts|embed|live|v|e)\/([A-Za-z0-9_-]{11})/);
+    if (match) {
+      id = match[2];
+      if (match[1] === 'shorts') kind = 'short';
+      if (match[1] === 'live') kind = 'live';
+      if (match[1] === 'embed') kind = 'video';
+    }
+  }
+
+  if (!id || !VIDEO_ID.test(id)) return null;
+  return {
+    contentId: id,
+    kind,
+    canonicalUrl: `https://www.youtube.com/watch?v=${id}`,
+    thumbnailFallback: `https://i.ytimg.com/vi/${id}/hqdefault.jpg`,
+  };
+}
+
+/**
+ * YouTube adapter.
+ *
+ * Metadata comes exclusively from authorized integrations:
+ *   1. YouTube Data API v3 (official, requires an API key) — authoritative duration/title.
+ *   2. YouTube oEmbed (official, public, no key) — title/author/thumbnail only.
+ * Stream discovery is delegated to the operator-provided `yt-dlp` engine. Without it the
+ * provider reports *metadata-only* capability instead of inventing formats.
+ */
+export class YouTubeProvider extends MediaProvider {
+  platform = 'youtube';
+  displayName = 'YouTube';
+  hosts = YOUTUBE_HOSTS;
+
+  #cache = new Map();
+
+  constructor({ config, logger, ytdlp, fetchJson = defaultFetchJson }) {
+    super();
+    this.config = config;
+    this.logger = logger;
+    this.ytdlp = ytdlp;
+    // Injected so metadata paths (Data API / oEmbed) are unit-testable without network access.
+    this.fetchJson = fetchJson;
+    this.cacheTtlMs = 60_000;
+  }
+
+  #cacheGet(key) {
+    const hit = this.#cache.get(key);
+    if (!hit) return null;
+    if (Date.now() - hit.at > this.cacheTtlMs) {
+      this.#cache.delete(key);
+      return null;
+    }
+    return hit.value;
+  }
+
+  #cacheSet(key, value) {
+    if (this.#cache.size > 50) this.#cache.clear();
+    this.#cache.set(key, { at: Date.now(), value });
+    return value;
+  }
+
+  validateUrl(url) {
+    const parsed = parseYouTubeUrl(url);
+    if (!parsed) {
+      return { valid: false, reason: 'Expected a YouTube watch, short, live or youtu.be URL with an 11-character video id.' };
+    }
+    return { valid: true };
+  }
+
+  async identifyContent(url) {
+    const parsed = parseYouTubeUrl(url);
+    if (!parsed) throw new UnsupportedUrlError('That is not a recognizable YouTube URL.', { platform: 'youtube' });
+    return {
+      platform: this.platform,
+      contentId: parsed.contentId,
+      kind: /** @type {any} */ (parsed.kind),
+      canonicalUrl: parsed.canonicalUrl,
+    };
+  }
+
+  async #engineJson(content, { signal } = {}) {
+    const cached = this.#cacheGet(`engine:${content.contentId}`);
+    if (cached) return cached;
+    const json = await this.ytdlp.dumpJson(content.canonicalUrl, { signal });
+    return this.#cacheSet(`engine:${content.contentId}`, json);
+  }
+
+  async #dataApi(content, { signal } = {}) {
+    const key = this.config.YOUTUBE_API_KEY;
+    if (!key) return null;
+    const params = new URLSearchParams({
+      part: 'snippet,contentDetails,status',
+      id: content.contentId,
+      key,
+    });
+    const { json } = await this.fetchJson(`${DATA_API_ENDPOINT}?${params.toString()}`, {
+      allowedHosts: ['www.googleapis.com'],
+      signal,
+    });
+    const item = json?.items?.[0];
+    if (!item) return null;
+    if (item.status?.embeddable === false) {
+      this.logger?.info?.('youtube item is not embeddable', { contentId: content.contentId });
+    }
+    return {
+      title: item.snippet?.title ?? null,
+      author: item.snippet?.channelTitle ?? null,
+      description: item.snippet?.description ?? null,
+      publishedAt: item.snippet?.publishedAt ?? null,
+      thumbnailUrl:
+        item.snippet?.thumbnails?.maxres?.url ??
+        item.snippet?.thumbnails?.high?.url ??
+        item.snippet?.thumbnails?.medium?.url ??
+        null,
+      durationSec: parseIso8601Duration(item.contentDetails?.duration),
+      source: 'youtube-data-api-v3',
+    };
+  }
+
+  async #oEmbed(content, { signal } = {}) {
+    const params = new URLSearchParams({ url: content.canonicalUrl, format: 'json' });
+    const { json } = await this.fetchJson(`${OEMBED_ENDPOINT}?${params.toString()}`, {
+      allowedHosts: ['www.youtube.com'],
+      signal,
+      timeoutMs: 10_000,
+    });
+    if (!json?.title) {
+      throw new ProviderError('YouTube oEmbed returned no metadata for this video.', {
+        code: 'PROVIDER_MALFORMED_RESPONSE',
+        retryable: false,
+      });
+    }
+    return {
+      title: json.title,
+      author: json.author_name ?? null,
+      description: null,
+      publishedAt: null,
+      thumbnailUrl: json.thumbnail_url ?? `https://i.ytimg.com/vi/${content.contentId}/hqdefault.jpg`,
+      durationSec: null,
+      source: 'youtube-oembed',
+    };
+  }
+
+  async getMetadata(content, { signal } = {}) {
+    const engine = await this.ytdlp.status();
+    let primary = null;
+    const errors = [];
+
+    if (this.config.YOUTUBE_API_KEY) {
+      try {
+        primary = await this.#dataApi(content, { signal });
+      } catch (error) {
+        errors.push({ source: 'youtube-data-api-v3', message: error.message });
+      }
+    }
+    if (!primary) {
+      try {
+        primary = await this.#oEmbed(content, { signal });
+      } catch (error) {
+        errors.push({ source: 'youtube-oembed', message: error.message });
+      }
+    }
+
+    if (!primary) {
+      // Last resort: the engine already holds authoritative metadata.
+      if (engine.available) {
+        const json = await this.#engineJson(content, { signal });
+        return {
+          title: json.title ?? 'Untitled',
+          author: json.uploader ?? json.channel ?? null,
+          durationSec: Number.isFinite(json.duration) ? json.duration : null,
+          thumbnailUrl: json.thumbnail ?? null,
+          description: json.description ?? null,
+          publishedAt: json.upload_date ? formatYtDate(json.upload_date) : null,
+          metadataSource: 'yt-dlp-engine',
+        };
+      }
+      throw new ProviderError('YouTube metadata could not be retrieved by any authorized source.', {
+        code: 'PROVIDER_UNAVAILABLE',
+        details: { attempts: errors },
+        retryable: true,
+      });
+    }
+
+    // Duration is only available from the Data API or the engine — never guessed.
+    if (primary.durationSec == null && engine.available) {
+      try {
+        const json = await this.#engineJson(content, { signal });
+        if (Number.isFinite(json.duration)) primary.durationSec = json.duration;
+      } catch (error) {
+        this.logger?.debug?.('duration enrichment via engine failed', { message: error.message });
+      }
+    }
+
+    return {
+      title: primary.title ?? 'Untitled',
+      author: primary.author ?? null,
+      durationSec: primary.durationSec ?? null,
+      thumbnailUrl: primary.thumbnailUrl ?? null,
+      description: primary.description ?? null,
+      publishedAt: primary.publishedAt ?? null,
+      metadataSource: primary.source,
+    };
+  }
+
+  async getAvailableFormats(content, { signal } = {}) {
+    const engine = await this.ytdlp.status();
+    if (!engine.available) {
+      return {
+        videoFormats: [],
+        audioFormats: [],
+        limitations: [
+          engine.enabled
+            ? `Stream discovery is unavailable: the media engine could not start (${engine.reason ?? 'unknown reason'}).`
+            : 'Stream discovery is disabled on this deployment (ENABLE_YTDLP=false). Metadata is available, but no downloadable formats can be listed.',
+          'Video and audio streams are only listed when the platform tooling on this server can actually resolve them. MediaDock never invents resolutions or download links.',
+        ],
+      };
+    }
+
+    let json;
+    try {
+      json = await this.#engineJson(content, { signal });
+    } catch (error) {
+      return {
+        videoFormats: [],
+        audioFormats: [],
+        limitations: [`Stream discovery failed: ${error.message}`],
+      };
+    }
+
+    if (json?.has_drm) {
+      return {
+        videoFormats: [],
+        audioFormats: [],
+        limitations: ['This content is DRM-protected. MediaDock does not bypass DRM and cannot process it.'],
+      };
+    }
+    if (json?.is_live) {
+      return {
+        videoFormats: [],
+        audioFormats: [],
+        limitations: ['This is an active live stream. Only completed broadcasts can be processed.'],
+      };
+    }
+
+    const mapped = mapYtDlpFormats(json.formats ?? [], {
+      maxFileSizeBytes: this.config.MAX_FILE_SIZE_BYTES,
+    });
+    if (mapped.videoFormats.length === 0 && mapped.audioFormats.length === 0) {
+      mapped.limitations.push('The platform did not expose any downloadable streams for this item.');
+    }
+    return mapped;
+  }
+
+  async getAuthorizedMediaSource(content, format) {
+    const engine = await this.ytdlp.status();
+    if (!engine.available) {
+      throw new MediaUnavailableError(
+        'Downloading is not available on this deployment because the media engine is not enabled.',
+        { platform: this.platform, engineEnabled: engine.enabled, reason: engine.reason },
+      );
+    }
+    if (!format?.id?.startsWith('yt:')) {
+      throw new ValidationError('The selected format does not belong to the YouTube provider.', { field: 'formatId' });
+    }
+    const selector = format.id.slice(3);
+    if (!/^[A-Za-z0-9][A-Za-z0-9._+-]{0,119}$/.test(selector)) {
+      throw new ValidationError('The selected format id is not valid.', { field: 'formatId' });
+    }
+    if (!format.downloadable) {
+      throw new UnsupportedError('That format cannot be downloaded on this server.', {
+        formatId: format.id,
+        notes: format.notes,
+      });
+    }
+    return {
+      transport: 'ytdlp',
+      container: format.container,
+      hasAudio: format.hasAudio,
+      requiresMux: Boolean(format.requiresMux),
+      ytdlp: { url: content.canonicalUrl, selector },
+      allowedHosts: ['*.googlevideo.com', '*.youtube.com', '*.ytimg.com', '*.googleusercontent.com'],
+    };
+  }
+
+  getProviderCapabilities() {
+    const engineAvailable = this.ytdlp.cachedStatus?.available === true;
+    const limitations = [];
+    if (!engineAvailable) {
+      limitations.push(
+        this.ytdlp.enabled
+          ? 'Stream discovery is temporarily unavailable because the media engine did not start on this server.'
+          : 'Metadata only: stream discovery requires ENABLE_YTDLP=true and a local yt-dlp + FFmpeg installation.',
+      );
+    }
+    limitations.push('DRM-protected, private, members-only, age-restricted and geo-blocked content is never accessed.');
+    limitations.push('Process only media you own or have permission to download.');
+    return {
+      platform: this.platform,
+      displayName: this.displayName,
+      enabled: true,
+      metadata: true,
+      metadataSource: this.config.YOUTUBE_API_KEY ? 'youtube-data-api-v3 + oembed' : 'youtube-oembed',
+      formatDiscovery: engineAvailable,
+      download: engineAvailable,
+      audioOnly: engineAvailable,
+      merge: engineAvailable,
+      limitations,
+    };
+  }
+}
+
+/** PT1H2M3S -> 3723 */
+export function parseIso8601Duration(value) {
+  if (typeof value !== 'string') return null;
+  const match = value.match(/^P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?$/);
+  if (!match) return null;
+  const [, days, hours, minutes, seconds] = match;
+  const total =
+    (Number(days ?? 0) * 86400) +
+    (Number(hours ?? 0) * 3600) +
+    (Number(minutes ?? 0) * 60) +
+    Number(seconds ?? 0);
+  return Number.isFinite(total) && total > 0 ? Math.round(total) : null;
+}
+
+function formatYtDate(value) {
+  const raw = String(value);
+  if (!/^\d{8}$/.test(raw)) return null;
+  return `${raw.slice(0, 4)}-${raw.slice(4, 6)}-${raw.slice(6, 8)}`;
+}

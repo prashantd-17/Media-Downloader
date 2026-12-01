@@ -1,0 +1,124 @@
+.footer {
+  border-top: var(--md-border);
+  background: var(--md-bg-deep);
+  padding-block: var(--md-space-7) var(--md-space-5);
+  margin-top: var(--md-space-9);
+}
+
+.footer__inner {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 0.9fr);
+  gap: var(--md-space-6);
+  align-items: start;
+}
+
+.footer__wordmark {
+  font-family: var(--md-font-display);
+  font-size: 1.35rem;
+  letter-spacing: -0.01em;
+}
+
+.footer__note {
+  margin-top: var(--md-space-3);
+  max-width: 42ch;
+  font-size: var(--md-text-sm);
+  color: var(--md-muted);
+  line-height: var(--md-leading-normal);
+}
+
+.footer__nav {
+  display: flex;
+  gap: var(--md-space-6);
+}
+
+.footer__group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--md-space-2);
+}
+
+.footer__group a {
+  font-size: var(--md-text-sm);
+  color: var(--md-muted);
+  transition: color var(--md-duration) var(--md-ease);
+}
+
+.footer__group a:hover {
+  color: var(--md-ink);
+}
+
+.footer__heading {
+  font-family: var(--md-font-mono);
+  font-size: var(--md-text-xs);
+  letter-spacing: var(--md-tracking-wider);
+  text-transform: uppercase;
+  color: var(--md-faint);
+  font-weight: 500;
+  margin-bottom: var(--md-space-1);
+}
+
+.footer__meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--md-space-2);
+  font-size: var(--md-text-sm);
+  color: var(--md-muted);
+}
+
+.footer__status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-family: var(--md-font-mono);
+  font-size: var(--md-text-xs);
+  letter-spacing: var(--md-tracking-wide);
+  text-transform: uppercase;
+}
+
+.footer__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--md-faint);
+}
+
+.footer__status[data-tone='ok'] .footer__dot {
+  background: var(--md-success);
+}
+
+.footer__status[data-tone='warn'] .footer__dot {
+  background: var(--md-warning);
+}
+
+.footer__status[data-tone='bad'] .footer__dot {
+  background: var(--md-danger);
+}
+
+.footer__build {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: var(--md-text-xs);
+  color: var(--md-faint);
+}
+
+.footer__sep {
+  opacity: 0.5;
+}
+
+.footer__copyright {
+  font-size: var(--md-text-xs);
+  color: var(--md-faint);
+}
+
+@media (max-width: 900px) {
+  .footer__inner {
+    grid-template-columns: 1fr;
+    gap: var(--md-space-5);
+  }
+
+  .footer__nav {
+    gap: var(--md-space-7);
+  }
+}

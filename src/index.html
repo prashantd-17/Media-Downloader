@@ -1,13 +1,22 @@
 <!doctype html>
 <html lang="en">
-<head>
-  <meta charset="utf-8">
-  <title>YtDownloaderFrontend</title>
-  <base href="/">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <link rel="icon" type="image/x-icon" href="favicon.ico">
-</head>
-<body>
-  <app-root></app-root>
-</body>
+  <head>
+    <meta charset="utf-8" />
+    <title>MediaDock — Your media. Your format. Your control.</title>
+    <base href="/" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="MediaDock is a streamlined workspace for inspecting and processing authorized media. See the formats a source actually offers, then process them with FFmpeg."
+    />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#f4f1ea" />
+    <link rel="icon" type="image/x-icon" href="favicon.ico" />
+    <link rel="preload" href="config.js" as="script" />
+  </head>
+  <body>
+    <!-- Optional runtime configuration; loaded before the app boots. -->
+    <script src="config.js"></script>
+    <md-root></md-root>
+  </body>
 </html>

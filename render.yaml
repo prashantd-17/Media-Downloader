@@ -1,0 +1,88 @@
+# Render blueprint for MediaDock.
+#
+# Two services, both on Render's free tier so nothing paid is mandatory:
+#   mediadock-api  — Express API; the media worker runs in the same process (in-process queue).
+#   mediadock-web  — static Angular build.
+#
+# Free-tier caveats (sleep, ephemeral disk, single instance) are documented in docs/DEPLOYMENT.md §4.
+# Do not advertise horizontal scaling: the queue driver is in-process by design.
+
+services:
+  - type: web
+    name: mediadock-api
+    runtime: node
+    plan: free
+    region: oregon
+    rootDir: backend
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: LOG_LEVEL
+        value: info
+      - key: HOST
+        value: 0.0.0.0
+      # Render injects PORT automatically; the server reads process.env.PORT.
+      - key: TEMP_DIR
+        value: /var/tmp/mediadock
+      - key: CORS_ORIGINS
+        sync: false          # set to the static site origin, e.g. https://mediadock-web.onrender.com
+      - key: JOB_CONCURRENCY
+        value: 2
+      - key: MAX_FILE_SIZE_BYTES
+        value: 268435456     # 256 MB keeps free-tier disk and RAM in budget
+      - key: STORAGE_MIN_FREE_BYTES
+        value: 209715200
+      - key: JOB_TTL_MS
+        value: 1800000
+      - key: MAX_JOB_DURATION_MS
+        value: 900000
+      - key: TRUST_PROXY
+        value: 1
+      # Stream engine is off by default: without yt-dlp the API stays in honest metadata-only mode.
+      - key: ENABLE_YTDLP
+        value: false
+      - key: YOUTUBE_API_KEY
+        sync: false          # optional, official Data API v3 key
+      - key: INSTAGRAM_OEMBED_TOKEN
+        sync: false          # optional, official oEmbed token (metadata only)
+
+  - type: web
+    name: mediadock-web
+    runtime: static
+    plan: free
+    region: oregon
+    rootDir: .
+    buildCommand: npm ci --legacy-peer-deps && npm run build
+    staticPublishPath: dist/mediadock/browser
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: 22.22.0
+    headers:
+      - path: /config.js
+        name: Cache-Control
+        value: no-store, must-revalidate
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: Referrer-Policy
+        value: strict-origin-when-cross-origin
+    routes:
+      # SPA fallback: client-side routing owns every path except real files.
+      - type: rewrite
+        source: /*
+        destination: /index.html
+#
+# NOTE — pointing the static site at the API.
+# A Render static site cannot inject configuration at runtime, so set the API origin in
+# public/config.js before deploying (it is copied to the publish path verbatim):
+#
+#   window.__MEDIADOCK_CONFIG__ = { apiBaseUrl: 'https://mediadock-api.onrender.com/api' };
+#
+# Alternatively deploy the web container from ./Dockerfile, which writes config.js from the
+# MEDIADOCK_API_BASE_URL environment variable at container start.

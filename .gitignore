@@ -1,17 +1,29 @@
-# See https://docs.github.com/get-started/getting-started-with-git/ignoring-files for more about ignoring files.
+# ---- dependencies ----
+node_modules/
+**/node_modules/
 
-# Compiled output
+# ---- build output ----
 /dist
-/tmp
 /out-tsc
+/.angular
 /bazel-out
 
-# Node
-/node_modules
-npm-debug.log
-yarn-error.log
+# ---- backend runtime ----
+backend/temp/*
+!backend/temp/.gitkeep
+backend/coverage/
+backend/tests/.tmp/
+*.log
 
-# IDEs and editors
+# ---- frontend build ----
+/frontend/dist
+
+# ---- env ----
+.env
+.env.*
+!.env.example
+
+# ---- editors / OS ----
 .idea/
 .project
 .classpath
@@ -19,24 +31,16 @@ yarn-error.log
 *.launch
 .settings/
 *.sublime-workspace
-
-# Visual Studio Code
 .vscode/*
 !.vscode/settings.json
 !.vscode/tasks.json
 !.vscode/launch.json
 !.vscode/extensions.json
 .history/*
-
-# Miscellaneous
-/.angular/cache
+.DS_Store
+Thumbs.db
 .sass-cache/
 /connect.lock
-/coverage
 /libpeerconnection.log
 testem.log
 /typings
-
-# System files
-.DS_Store
-Thumbs.db

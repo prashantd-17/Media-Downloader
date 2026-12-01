@@ -1,0 +1,144 @@
+@if (hasJob()) {
+  <section class="manager" aria-labelledby="md-job-heading" data-testid="download-manager">
+    <header class="manager__header">
+      <div>
+        <p class="md-eyebrow">03 — Processing</p>
+        <h3 class="manager__title" id="md-job-heading">
+          @if (completed()) { Ready to download }
+          @else if (failed()) { Processing failed }
+          @else if (cancelled()) { Job cancelled }
+          @else { {{ job()?.stageLabel }} }
+        </h3>
+      </div>
+
+      <div class="manager__meta">
+        <span class="md-tag" [class.md-tag--success]="completed()" [class.md-tag--warning]="failed()">
+          {{ job()?.statusLabel }}
+        </span>
+        <span class="md-mono manager__id">{{ job()?.id }}</span>
+      </div>
+    </header>
+
+    @if (!completed() && !failed() && !cancelled()) {
+      <div class="manager__progress">
+        <md-stage-track [status]="job()!.status" [includesMerging]="includesMerging()" />
+        <div class="manager__bar">
+          <md-progress-bar [percent]="percent()" [label]="'Processing ' + (job()?.title ?? 'media')" />
+          <div class="manager__numbers md-mono">
+            <span data-testid="progress-percent">{{ percent() }}%</span>
+            @if (job()?.progress?.bytes; as bytesNow) {
+              <span>{{ bytes(bytesNow) }} received</span>
+            }
+            @if (job()?.attempts && job()!.attempts > 1) {
+              <span>attempt {{ job()!.attempts }}</span>
+            }
+          </div>
+        </div>
+        @if (connectionNote()) {
+          <p class="manager__note">{{ connectionNote() }}</p>
+        }
+      </div>
+    }
+
+    @if (failed()) {
+      <div class="manager__error" role="alert" data-testid="job-error">
+        <md-icon name="alert" [size]="16" />
+        <div>
+          <p class="manager__error-title">{{ job()?.error?.message }}</p>
+          <p class="manager__error-code md-mono">
+            {{ job()?.error?.code }}
+            @if (job()?.error?.details; as details) {
+              <span> · {{ details | json }}</span>
+            }
+          </p>
+          <p class="manager__error-hint">
+            Temporary files for this job were removed. Nothing was reported as completed.
+          </p>
+        </div>
+      </div>
+      <div class="manager__actions">
+        <button type="button" class="md-button md-button--ghost" (click)="retry()" data-testid="retry-button">
+          <md-icon name="refresh" [size]="15" />
+          Start again
+        </button>
+      </div>
+    }
+
+    @if (cancelled()) {
+      <p class="manager__note" data-testid="job-cancelled">This job was cancelled and its files were deleted.</p>
+      <div class="manager__actions">
+        <button type="button" class="md-button md-button--ghost" (click)="retry()">Start again</button>
+      </div>
+    }
+
+    @if (completed()) {
+      <div class="manager__result" data-testid="job-complete">
+        <md-icon name="check-circle" [size]="18" />
+        <div class="manager__result-body">
+          <p class="manager__filename">{{ job()?.output?.fileName }}</p>
+          <dl class="manager__facts">
+            <div>
+              <dt>Size</dt>
+              <dd class="md-mono">{{ bytes(job()?.output?.sizeBytes) }}</dd>
+            </div>
+            <div>
+              <dt>Container</dt>
+              <dd class="md-mono">{{ job()?.output?.container }}</dd>
+            </div>
+            <div>
+              <dt>Duration</dt>
+              <dd class="md-mono">{{ duration(job()?.output?.durationSec) }}</dd>
+            </div>
+            <div>
+              <dt>Streams</dt>
+              <dd class="md-mono">
+                {{ job()?.verification?.hasVideo ? 'video' : '' }}{{ job()?.verification?.hasVideo && job()?.verification?.hasAudio ? ' + ' : '' }}{{ job()?.verification?.hasAudio ? 'audio' : '' }}{{ !job()?.verification?.hasVideo && !job()?.verification?.hasAudio ? 'unknown' : '' }}
+              </dd>
+            </div>
+          </dl>
+          @if (expiryLabel()) {
+            <p class="manager__expiry md-mono">{{ expiryLabel() }} · temporary file</p>
+          }
+        </div>
+      </div>
+
+      <div class="manager__actions">
+        <button
+          type="button"
+          class="md-button md-button--accent"
+          (click)="download()"
+          [disabled]="downloading()"
+          data-testid="download-button"
+        >
+          @if (downloading()) {
+            <md-icon name="loader" [size]="15" class="spin" />
+            <span>Preparing file</span>
+          } @else {
+            <md-icon name="download" [size]="15" />
+            <span>Download file</span>
+          }
+        </button>
+        <button type="button" class="md-button md-button--quiet" (click)="retry()">Process another</button>
+        <span class="manager__verified md-mono">
+          <md-icon name="shield" [size]="13" />
+          verified {{ dateTime(job()?.verification?.verifiedAt) }}
+        </span>
+      </div>
+    }
+
+    @if (job()?.actions?.canCancel) {
+      <div class="manager__footer">
+        <button
+          type="button"
+          class="md-button md-button--quiet manager__cancel"
+          (click)="cancel()"
+          [disabled]="jobs.cancelling()"
+          data-testid="cancel-button"
+        >
+          <md-icon name="cancel" [size]="14" />
+          <span>{{ jobs.cancelling() ? 'Cancelling…' : 'Cancel job' }}</span>
+        </button>
+      </div>
+    }
+  </section>
+}

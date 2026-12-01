@@ -1,0 +1,290 @@
+<div class="home" id="top">
+  <!-- ==================== HERO ==================== -->
+  <section class="hero" aria-labelledby="md-hero-heading">
+    <div class="hero__grid md-page">
+      <div class="hero__copy">
+        <p class="md-eyebrow hero__eyebrow">
+          <span class="hero__dot" aria-hidden="true"></span>
+          Authorized media workspace
+        </p>
+        <h1 class="hero__title" id="md-hero-heading">
+          Your media.<br />
+          Your format.<br />
+          <em>Your control.</em>
+        </h1>
+        <p class="hero__lede">
+          A streamlined workspace for processing and managing authorized media. Inspect what a
+          source really offers, then process it with a real pipeline — downloads, muxing and
+          verification included.
+        </p>
+      </div>
+
+      <div class="hero__panel">
+        <md-media-inspector
+          [loading]="inspecting()"
+          [serverError]="inspectError()?.message ?? null"
+          (inspectUrl)="onInspect($event)"
+        />
+
+        <dl class="hero__facts">
+          <div>
+            <dt>Pipeline</dt>
+            <dd>inspect → download → mux → verify</dd>
+          </div>
+          <div>
+            <dt>Engine</dt>
+            <dd class="hero__engine" [class.hero__engine--off]="!engineReady()">{{ engineLabel() }}</dd>
+          </div>
+          <div>
+            <dt>Max file</dt>
+            <dd>{{ formatBytes(platformService.health()?.limits?.maxFileSizeBytes) }}</dd>
+          </div>
+        </dl>
+
+        <p class="hero__disclaimer">
+          <md-icon name="shield" [size]="13" />
+          <span>
+            MediaDock does not bypass DRM, paywalls, private-content controls or authentication.
+            Process only media you own or are authorised to download.
+          </span>
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== WORKSPACE ==================== -->
+  <section class="workspace md-page" id="workspace" aria-labelledby="md-workspace-heading">
+    <h2 class="md-sr-only" id="md-workspace-heading">Processing workspace</h2>
+
+    @if (inspecting()) {
+      <div class="workspace__skeleton" aria-hidden="true" data-testid="inspect-skeleton">
+        <div class="skeleton-card">
+          <div class="md-skeleton" style="height: 11rem"></div>
+          <div class="skeleton-card__body">
+            <div class="md-skeleton" style="width: 30%; height: 0.7rem"></div>
+            <div class="md-skeleton" style="width: 70%; height: 1.4rem; margin-top: 0.7rem"></div>
+            <div class="md-skeleton" style="width: 45%; height: 0.8rem; margin-top: 0.5rem"></div>
+          </div>
+        </div>
+        <p class="workspace__skeleton-note md-mono">Inspecting source…</p>
+      </div>
+    }
+
+    @if (inspectError() && !inspecting()) {
+      <div class="workspace__error" role="alert" data-testid="inspect-error">
+        <md-icon name="alert" [size]="18" />
+        <div>
+          <p class="workspace__error-title">{{ inspectError()?.message }}</p>
+          <p class="workspace__error-code md-mono">
+            {{ inspectError()?.code }}
+            @if (inspectError()?.requestId) {
+              <span> · request {{ inspectError()?.requestId }}</span>
+            }
+          </p>
+          @if (inspectError()?.code === 'UNSUPPORTED_CAPABILITY' || inspectError()?.code === 'UNSUPPORTED_PROVIDER') {
+            <p class="workspace__error-hint">
+              This platform does not expose the capability you asked for through an authorized
+              interface. See the platform matrix for what each adapter can do.
+            </p>
+          }
+          <button type="button" class="md-button md-button--ghost workshop-retry" (click)="onRetryInspect()">
+            <md-icon name="refresh" [size]="14" />
+            Try again
+          </button>
+        </div>
+      </div>
+    }
+
+    @if (inspection(); as result) {
+      <div class="workspace__result" data-testid="inspection-result">
+        <div class="workspace__label">
+          <span class="md-eyebrow">01 — Source</span>
+          <span class="workspace__badge md-tag" [class.md-tag--success]="result.downloadable" [class.md-tag--warning]="!result.downloadable">
+            {{ result.downloadable ? 'processable' : 'not processable' }}
+          </span>
+        </div>
+
+        <md-media-preview [inspection]="result" />
+
+        <md-format-selector
+          [inspection]="result"
+          [preparing]="preparing()"
+          (prepare)="onPrepare($event)"
+        />
+
+        <md-download-manager />
+
+        @if (!downloadManagerVisible()) {
+          <p class="workspace__hint">
+            <md-icon name="arrow-down" [size]="13" />
+            Choose a format and select “Prepare download” to start a job.
+          </p>
+        }
+      </div>
+    } @else if (!inspecting() && !inspectError()) {
+      <div class="workspace__empty">
+        <p class="workspace__empty-title">No media loaded</p>
+        <p class="workspace__empty-body">
+          Paste a link above. MediaDock will report the metadata it can retrieve, the formats the
+          source actually exposes, and whether those formats can be processed on this server.
+        </p>
+        <ul class="workspace__steps">
+          <li><span class="md-mono">01</span> Validate the link and identify the platform</li>
+          <li><span class="md-mono">02</span> Retrieve authorized metadata and real stream formats</li>
+          <li><span class="md-mono">03</span> Process with FFmpeg, verify with FFprobe, then download</li>
+        </ul>
+      </div>
+    }
+  </section>
+
+  <md-platforms />
+
+  <!-- ==================== HOW IT WORKS ==================== -->
+  <section class="how md-page" id="how-it-works" aria-labelledby="md-how-heading">
+    <header class="how__header">
+      <p class="md-eyebrow">02 — Method</p>
+      <h2 class="how__title" id="md-how-heading">How it works</h2>
+      <p class="how__intro">
+        No fake progress bars, no invented resolutions. Each step below maps to something the
+        backend actually does, in order.
+      </p>
+    </header>
+
+    <ol class="how__steps">
+      <li class="step">
+        <span class="step__index md-mono">01</span>
+        <h3 class="step__title">Inspect</h3>
+        <p class="step__body">
+          The URL is validated against a hostname allowlist and routed to a provider adapter. Metadata
+          comes from authorized interfaces (oEmbed, the official Data API, or the local media engine).
+          Formats are read from the source at request time — never assumed.
+        </p>
+      </li>
+      <li class="step">
+        <span class="step__index md-mono">02</span>
+        <h3 class="step__title">Queue</h3>
+        <p class="step__body">
+          Choosing a format creates a job with a lifecycle: queued → validating → inspecting →
+          downloading → processing → merging → verifying → completed. You get a capability token;
+          only your session can read progress or fetch the file.
+        </p>
+      </li>
+      <li class="step">
+        <span class="step__index md-mono">03</span>
+        <h3 class="step__title">Process</h3>
+        <p class="step__body">
+          Streams are written straight to disk with backpressure — never buffered in memory. FFmpeg
+          muxes separate video and audio losslessly, and its own progress output drives the
+          percentage you see.
+        </p>
+      </li>
+      <li class="step">
+        <span class="step__index md-mono">04</span>
+        <h3 class="step__title">Verify & deliver</h3>
+        <p class="step__body">
+          FFprobe confirms the container, both streams and the duration. Only a verified, non-empty
+          file is offered for download, and temporary files disappear when the window expires.
+        </p>
+      </li>
+    </ol>
+  </section>
+
+  <!-- ==================== FORMAT GUIDE ==================== -->
+  <section class="formats md-page" id="formats" aria-labelledby="md-formats-heading">
+    <div class="formats__layout">
+      <header>
+        <p class="md-eyebrow">03 — Reference</p>
+        <h2 class="formats__title" id="md-formats-heading">What the rows mean</h2>
+        <p class="formats__intro">
+          Each row is one real stream or one lossless combination of two. Nothing is a placeholder.
+        </p>
+      </header>
+
+      <div class="formats__table" role="table" aria-label="Format row reference">
+        <div class="formats__row formats__row--head" role="row">
+          <span role="columnheader">Field</span>
+          <span role="columnheader">Meaning</span>
+        </div>
+        <div class="formats__row" role="row">
+          <span role="cell" class="md-mono">resolution</span>
+          <span role="cell">Pixel height reported by the source, e.g. 720p. Absent when the source does not report it.</span>
+        </div>
+        <div class="formats__row" role="row">
+          <span role="cell" class="md-mono">av</span>
+          <span role="cell">Single stream that already carries both video and audio.</span>
+        </div>
+        <div class="formats__row" role="row">
+          <span role="cell" class="md-mono">muxed</span>
+          <span role="cell">Video-only stream paired with a separate audio stream and combined on the server.</span>
+        </div>
+        <div class="formats__row" role="row">
+          <span role="cell" class="md-mono">no audio</span>
+          <span role="cell">The source publishes this stream without audio. The output will be silent by design.</span>
+        </div>
+        <div class="formats__row" role="row">
+          <span role="cell" class="md-mono">~ size</span>
+          <span role="cell">Approximate size from the source. A tilde always means estimated, never measured.</span>
+        </div>
+        <div class="formats__row" role="row">
+          <span role="cell" class="md-mono">unavailable</span>
+          <span role="cell">Exceeds this server’s file-size limit or cannot be fetched; it is shown, not hidden.</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <md-faq />
+
+  <!-- ==================== ABOUT ==================== -->
+  <section class="about md-page" id="about" aria-labelledby="md-about-heading">
+    <div class="about__layout">
+      <header>
+        <p class="md-eyebrow">06 — About</p>
+        <h2 class="about__title" id="md-about-heading">Built like a tool, not a landing page</h2>
+      </header>
+      <div class="about__body">
+        <p>
+          MediaDock is an Angular 21 frontend over an Express 5 API with a modular provider
+          architecture. Source adapters are isolated: one platform being unavailable never affects
+          another. Media work runs through FFmpeg and FFprobe with hard timeouts, concurrency limits
+          and temporary-storage cleanup.
+        </p>
+        <p>
+          Progress, formats and verification results all originate on the server. The interface has
+          no synthetic progress, no hardcoded quality ladder and no per-platform special cases
+          duplicated in the client.
+        </p>
+        <ul class="about__stack">
+          <li class="md-tag">Angular 21 · standalone</li>
+          <li class="md-tag">RxJS signals</li>
+          <li class="md-tag">Express 5 · Zod</li>
+          <li class="md-tag">FFmpeg · FFprobe</li>
+          <li class="md-tag">Server-Sent Events</li>
+          <li class="md-tag">Vitest · node:test</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== RESPONSIBLE USE ==================== -->
+  <section class="notice md-page" id="responsible-use" aria-labelledby="md-notice-heading">
+    <div class="notice__card">
+      <div class="notice__icon"><md-icon name="lock" [size]="18" /></div>
+      <div>
+        <h2 class="notice__title" id="md-notice-heading">Responsible use</h2>
+        <p class="notice__body">
+          Only process media you own, that is licensed for reuse, or that the platform explicitly
+          permits you to download. MediaDock will not defeat technical protection measures, private
+          content, paid access or geographic restrictions, and it reports those limits instead of
+          circumventing them. You remain responsible for complying with each platform’s terms and
+          with copyright law in your jurisdiction.
+        </p>
+        <p class="notice__meta md-mono">
+          <md-icon name="shield" [size]="12" /> temporary storage only ·
+          <md-icon name="clock" [size]="12" /> jobs expire automatically ·
+          <md-icon name="lock" [size]="12" /> capability-token protected
+        </p>
+      </div>
+    </div>
+  </section>
+</div>

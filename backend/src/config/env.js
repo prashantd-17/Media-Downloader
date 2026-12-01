@@ -1,0 +1,182 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { z } from 'zod';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+export const BACKEND_ROOT = path.resolve(here, '..', '..');
+
+const booleanish = z
+  .union([z.boolean(), z.string()])
+  .transform((value) => {
+    if (typeof value === 'boolean') return value;
+    const normalized = value.trim().toLowerCase();
+    if (['1', 'true', 'yes', 'on'].includes(normalized)) return true;
+    if (['0', 'false', 'no', 'off', ''].includes(normalized)) return false;
+    return value;
+  })
+  .pipe(z.boolean());
+
+const int = (min, max, fallback) =>
+  z
+    .union([z.number(), z.string()])
+    .optional()
+    .transform((value) => {
+      if (value === undefined || value === '') return fallback;
+      const parsed = Number(value);
+      return Number.isFinite(parsed) ? Math.trunc(parsed) : Number.NaN;
+    })
+    .pipe(z.number().int().min(min).max(max));
+
+const csv = z
+  .string()
+  .optional()
+  .transform((value) =>
+    (value ?? '')
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean),
+  );
+
+/**
+ * Environment schema. Anything that can silently break a deployment (ports, storage,
+ * credentials, limits) is validated here so the process fails fast and loudly instead of
+ * misbehaving at request time.
+ */
+const envSchema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  PORT: int(1, 65535, 8080),
+  HOST: z.string().default('0.0.0.0'),
+
+  LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error', 'silent']).default('info'),
+  SERVICE_VERSION: z.string().default('2.0.0'),
+
+  // Browser origins allowed to call the API (comma separated).
+  CORS_ORIGINS: csv.default('http://localhost:4200,http://127.0.0.1:4200'),
+
+  // Storage
+  TEMP_DIR: z.string().optional(),
+  STORAGE_MIN_FREE_BYTES: int(0, Number.MAX_SAFE_INTEGER, 200 * 1024 * 1024),
+  MAX_FILE_SIZE_BYTES: int(1024, 4 * 1024 * 1024 * 1024, 512 * 1024 * 1024),
+
+  // Job lifecycle
+  JOB_CONCURRENCY: int(1, 16, 2),
+  JOB_TTL_MS: int(60_000, 24 * 60 * 60 * 1000, 30 * 60 * 1000),
+  MAX_JOB_DURATION_MS: int(30_000, 60 * 60 * 1000, 15 * 60 * 1000),
+  JOB_MAX_ATTEMPTS: int(1, 5, 2),
+  WORKER_HEARTBEAT_MS: int(500, 60_000, 5_000),
+  CLEANUP_INTERVAL_MS: int(5_000, 60 * 60 * 1000, 60_000),
+
+  // Networking
+  DOWNLOAD_TIMEOUT_MS: int(5_000, 60 * 60 * 1000, 10 * 60 * 1000),
+  INSPECT_TIMEOUT_MS: int(2_000, 5 * 60 * 1000, 45_000),
+  MAX_REDIRECTS: int(0, 10, 3),
+  // Test/self-host escape hatch for LAN sources. Rejected in production.
+  ALLOW_PRIVATE_DESTINATIONS: booleanish.default(false),
+
+  // Rate limiting (per IP, per minute)
+  RATE_LIMIT_INSPECT: int(1, 10_000, 30),
+  RATE_LIMIT_JOBS: int(1, 10_000, 10),
+  RATE_LIMIT_DOWNLOAD: int(1, 10_000, 60),
+  RATE_LIMIT_GENERAL: int(1, 10_000, 120),
+  TRUST_PROXY: z.string().default('1'),
+
+  // Media tooling
+  FFMPEG_PATH: z.string().optional(),
+  FFPROBE_PATH: z.string().optional(),
+  FFMPEG_THREADS: int(1, 32, 2),
+  YTDLP_PATH: z.string().default('yt-dlp'),
+  ENABLE_YTDLP: booleanish.default(false),
+
+  // Providers
+  YOUTUBE_API_KEY: z.string().optional(),
+  INSTAGRAM_OEMBED_TOKEN: z.string().optional(),
+  ENABLE_FIXTURE_PROVIDER: booleanish.default(false),
+  FIXTURE_DIR: z.string().optional(),
+});
+
+/** @typedef {z.infer<typeof envSchema>} Env */
+
+function withDerivedDefaults(raw) {
+  const tempDir = raw.TEMP_DIR && raw.TEMP_DIR.trim() !== ''
+    ? path.resolve(raw.TEMP_DIR)
+    : path.join(BACKEND_ROOT, 'temp');
+  const fixtureDir = raw.FIXTURE_DIR && raw.FIXTURE_DIR.trim() !== ''
+    ? path.resolve(raw.FIXTURE_DIR)
+    : path.join(BACKEND_ROOT, 'tests', 'fixtures');
+  const trustProxy = Number(raw.TRUST_PROXY);
+  return {
+    ...raw,
+    TEMP_DIR: tempDir,
+    FIXTURE_DIR: fixtureDir,
+    TRUST_PROXY: Number.isFinite(trustProxy) ? trustProxy : 1,
+  };
+}
+
+/**
+ * Validate and normalize configuration. Throws an aggregated, secret-free message on failure.
+ * @param {NodeJS.ProcessEnv} [source]
+ */
+export function loadConfig(source = process.env) {
+  const parsed = envSchema.safeParse(source);
+  if (!parsed.success) {
+    const problems = parsed.error.issues
+      .map((issue) => `  - ${issue.path.join('.') || '(root)'}: ${issue.message}`)
+      .join('\n');
+    const error = new Error(`Invalid environment configuration:\n${problems}`);
+    error.name = 'ConfigurationError';
+    throw error;
+  }
+
+  const raw = withDerivedDefaults(parsed.data);
+  const isProduction = raw.NODE_ENV === 'production';
+
+  if (isProduction && raw.ENABLE_FIXTURE_PROVIDER) {
+    throw Object.assign(
+      new Error('ENABLE_FIXTURE_PROVIDER must not be enabled when NODE_ENV=production.'),
+      { name: 'ConfigurationError' },
+    );
+  }
+  if (isProduction && raw.ALLOW_PRIVATE_DESTINATIONS) {
+    throw Object.assign(
+      new Error('ALLOW_PRIVATE_DESTINATIONS must not be enabled when NODE_ENV=production (SSRF protection).'),
+      { name: 'ConfigurationError' },
+    );
+  }
+  if (isProduction && raw.CORS_ORIGINS.length === 0) {
+    throw Object.assign(
+      new Error('CORS_ORIGINS must list at least one allowed origin when NODE_ENV=production.'),
+      { name: 'ConfigurationError' },
+    );
+  }
+
+  return deepFreeze({
+    ...raw,
+    IS_PRODUCTION: isProduction,
+    IS_TEST: raw.NODE_ENV === 'test',
+  });
+}
+
+function deepFreeze(value) {
+  Object.values(value).forEach((item) => {
+    if (item && typeof item === 'object') deepFreeze(item);
+  });
+  return Object.freeze(value);
+}
+
+/** Redacts configured secrets for logging / health output. */
+export function describeConfig(config) {
+  return {
+    nodeEnv: config.NODE_ENV,
+    port: config.PORT,
+    tempDir: config.TEMP_DIR,
+    concurrency: config.JOB_CONCURRENCY,
+    jobTtlMs: config.JOB_TTL_MS,
+    maxFileSizeBytes: config.MAX_FILE_SIZE_BYTES,
+    ytdlpEnabled: config.ENABLE_YTDLP,
+    youtubeApiKey: config.YOUTUBE_API_KEY ? 'configured' : 'absent',
+    instagramToken: config.INSTAGRAM_OEMBED_TOKEN ? 'configured' : 'absent',
+    fixtureProvider: config.ENABLE_FIXTURE_PROVIDER,
+    allowPrivateDestinations: config.ALLOW_PRIVATE_DESTINATIONS,
+    corsOrigins: config.CORS_ORIGINS,
+  };
+}

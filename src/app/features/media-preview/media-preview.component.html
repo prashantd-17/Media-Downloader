@@ -1,0 +1,92 @@
+<section class="preview" aria-labelledby="md-preview-title" data-testid="media-preview">
+  <div class="preview__media" [attr.data-layout]="layout()">
+    @if (hasThumbnail()) {
+      <img
+        [src]="inspection().thumbnail"
+        [alt]="inspection().title ? 'Thumbnail for ' + inspection().title : 'Media thumbnail'"
+        (error)="onThumbnailError()"
+        loading="lazy"
+        referrerpolicy="no-referrer"
+      />
+    } @else {
+      <div class="preview__placeholder">
+        <md-icon [name]="inspection().kind === 'audio' ? 'music' : 'video'" [size]="22" />
+        <span>No preview image published by the source</span>
+      </div>
+    }
+    <span class="preview__platform md-tag">
+      <md-icon [name]="inspection().platform === 'instagram' ? 'instagram' : 'youtube'" [size]="12" />
+      {{ inspection().platformLabel }}
+    </span>
+  </div>
+
+  <div class="preview__body">
+    <div class="preview__heading">
+      <p class="md-eyebrow">{{ kindLabel() }} · {{ inspection().metadataSource }}</p>
+      <h2 class="preview__title" id="md-preview-title" data-testid="preview-title">
+        {{ inspection().title || 'Untitled media' }}
+      </h2>
+      @if (inspection().author) {
+        <p class="preview__author">{{ inspection().author }}</p>
+      }
+    </div>
+
+    <dl class="preview__stats">
+      <div>
+        <dt>Duration</dt>
+        <dd class="md-mono">{{ duration(inspection().duration) }}</dd>
+      </div>
+      <div>
+        <dt>Video formats</dt>
+        <dd class="md-mono">{{ inspection().formatSummary.videoCount }}</dd>
+      </div>
+      <div>
+        <dt>Audio options</dt>
+        <dd class="md-mono">{{ inspection().formatSummary.audioCount }}</dd>
+      </div>
+      <div>
+        <dt>Largest option</dt>
+        <dd class="md-mono">{{ inspection().formatSummary.videoCount || inspection().formatSummary.audioCount ? (estimatedLargest() ? bytes(estimatedLargest()) : 'unknown') : '-' }}</dd>
+      </div>
+    </dl>
+
+    @if (inspection().metadataError; as metadataError) {
+      <p class="preview__warning" role="status">
+        <md-icon name="info" [size]="14" />
+        <span>Metadata was partially unavailable ({{ metadataError.code }}). Format data below still comes from the source.</span>
+      </p>
+    }
+
+    @if (inspection().limitations.length) {
+      <div class="preview__limitations">
+        <button
+          type="button"
+          class="preview__limitations-toggle"
+          (click)="toggleLimitations()"
+          [attr.aria-expanded]="showLimitations()"
+          data-testid="limitations-toggle"
+        >
+          <md-icon [name]="showLimitations() ? 'arrow-down' : 'arrow-right'" [size]="13" />
+          <span>{{ inspection().limitations.length }} capability note{{ inspection().limitations.length === 1 ? '' : 's' }}</span>
+        </button>
+        @if (showLimitations()) {
+          <ul class="preview__limitations-list" data-testid="limitations-list">
+            @for (limitation of inspection().limitations; track limitation) {
+              <li>{{ limitation }}</li>
+            }
+          </ul>
+        }
+      </div>
+    }
+
+    @if (!inspection().downloadable) {
+      <p class="preview__blocked" role="status" data-testid="not-downloadable">
+        <md-icon name="lock" [size]="14" />
+        <span>
+          This item cannot be processed: the platform does not expose a downloadable stream through an
+          authorized interface. MediaDock will not fabricate one.
+        </span>
+      </p>
+    }
+  </div>
+</section>
