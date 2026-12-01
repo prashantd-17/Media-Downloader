@@ -1,0 +1,10 @@
+# The build context is ./backend. Keep it small and keep secrets out of the image.
+node_modules
+tests
+coverage
+*.log
+.env
+.env.*
+!.env.example
+.DS_Store
+.vscode

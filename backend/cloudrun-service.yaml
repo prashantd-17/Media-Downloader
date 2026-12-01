@@ -1,0 +1,74 @@
+# Cloud Run service for the MediaDock API (API + in-process worker).
+#
+# Apply with:
+#   gcloud run services replace backend/cloudrun-service.yaml --region asia-south1
+# (or use it as the source of truth for `gcloud run deploy`, which honours the same annotations.)
+#
+# Two settings are load-bearing, not cosmetic:
+#   * cpu-throttling: "false" — the in-process worker keeps downloading after the POST /api/jobs
+#     response is sent. With CPU throttled outside requests the worker stalls until the next
+#     request arrives, which looks like a hung job.
+#   * maxScale: "1" — JobStore and MemoryQueue are in process memory, so a second instance would
+#     accept a job on one instance and 404 the poll/download on another. Scaling out requires
+#     moving job state to an external store first (not done).
+#
+# The container filesystem is memory-backed on Cloud Run; set --memory above the largest file you
+# intend to produce (MAX_FILE_SIZE_BYTES default is 512 MiB) or lower that limit. If you need real
+# disk and arbitrary file sizes, deploy backend/fly.toml instead — Fly volumes are real disks.
+
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: mediadock-api
+  labels:
+    cloud.googleapis.com/location: asia-south1
+  annotations:
+    run.googleapis.com/ingress: all
+    run.googleapis.com/launch-stage: GA
+spec:
+  template:
+    metadata:
+      annotations:
+        # Keep exactly one instance warm: it is the worker as well as the API.
+        autoscaling.knative.dev/minScale: "1"
+        autoscaling.knative.dev/maxScale: "1"
+        run.googleapis.com/cpu-throttling: "false"
+        run.googleapis.com/execution-environment: gen2
+        run.googleapis.com/startup-cpu-boost: "true"
+    spec:
+      # The /download route streams from disk; Cloud Run caps this at 3600s.
+      timeoutSeconds: 900
+      containerConcurrency: 40
+      containers:
+        - name: api
+          image: REGION-docker.pkg.dev/PROJECT_ID/mediadock/api:latest
+          ports:
+            - name: http1
+              containerPort: 8080
+          env:
+            - name: NODE_ENV
+              value: production
+            - name: HOST
+              value: 0.0.0.0
+            - name: PORT
+              value: "8080"
+            - name: LOG_LEVEL
+              value: info
+            - name: ENABLE_YTDLP
+              value: "true"
+            - name: YTDLP_PATH
+              value: yt-dlp
+            - name: YTDLP_JS_RUNTIMES
+              value: node
+            # CORS_ORIGINS must contain the exact frontend origin (scheme + host + port).
+            - name: CORS_ORIGINS
+              value: https://your-frontend.example
+            # Optional provider credentials; prefer mounting these from Secret Manager:
+            #   --set-secrets YOUTUBE_API_KEY=youtube-api-key:latest
+          resources:
+            limits:
+              cpu: "2"
+              memory: 2Gi
+          # Probes are a Cloud Run v2 feature and are intentionally not declared here, so this
+          # manifest applies cleanly through the v1 API. Verify readiness with /api/health/ready
+          # (see the checklist below) and add probes via `gcloud run deploy` if you want them.

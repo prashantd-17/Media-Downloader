@@ -177,8 +177,10 @@ expiry, concurrency saturation, bad tokens and cleanup.
 ## Deployment
 
 [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) covers environment variables, Render (`render.yaml`),
-Docker (`Dockerfile`, `backend/Dockerfile`, `docker-compose.yml`), the runtime `config.js` override,
-free-tier caveats (sleep, ephemeral disk) and troubleshooting.
+Docker (`Dockerfile`, `backend/Dockerfile`, `docker-compose.yml`), container hosts
+(`backend/fly.toml`, `backend/cloudrun-service.yaml`), the runtime `config.js` override, free-tier
+caveats (sleep, ephemeral disk) and troubleshooting. It also states plainly why a serverless platform
+such as Vercel cannot host the download pipeline (4.5 MB response cap, stateless in-memory job store).
 
 Nothing in the default configuration requires paid infrastructure. Free tiers sleep and lose disk on
 restart — the API reports those outcomes (`WORKER_RESTARTED`, `JOB_EXPIRED`) instead of hiding them.
