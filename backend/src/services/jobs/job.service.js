@@ -4,6 +4,7 @@ import {
   FfmpegUnavailableError,
   ForbiddenError,
   JobCancelledError,
+  JobNotCancellableError,
   JobExpiredError,
   JobNotFoundError,
   JobNotReadyError,
@@ -433,7 +434,8 @@ export class JobService {
     const job = this.#requireJob(jobId);
     this.#authorize(job, accessToken);
     if (isTerminal(job.status)) {
-      throw new ValidationError(`This job is already ${job.status}.`, { status: job.status });
+      // Cancelling is an action on a running job; a finished job is removed by the TTL sweeper.
+      throw new JobNotCancellableError(job.status);
     }
     this.#cancelledJobs.add(jobId);
     this.queue.cancel(jobId);

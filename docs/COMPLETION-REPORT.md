@@ -31,7 +31,7 @@ exercisable here · ⛔ intentionally absent.
 | `GET /api/jobs/:jobId` | ✅ | Polling, token auth 400/403/404 | — | — |
 | `GET /api/jobs/:jobId/events` (SSE) | ✅ | Stream reaches `completed`; 15 s heartbeats; client polls if dropped | Proxies that buffer `text/event-stream` degrade to polling (UI says so) | Reverse proxy must not buffer `/api/.../events` |
 | `GET /api/jobs/:jobId/download` | ✅ | Full file + `Range`/206 asserted with real FFmpeg output | Artifact must still exist (TTL) | Persistent `TEMP_DIR` if files must outlive a restart |
-| `DELETE /api/jobs/:jobId` | ✅ | Cancels mid-download, directory removed, `JOB_NOT_CANCELLABLE` after finish | — | — |
+| `DELETE /api/jobs/:jobId` | ✅ | Cancels mid-download, directory removed, `409 JOB_NOT_CANCELLABLE` after finish | Finished files are reclaimed by the TTL sweeper, not by a cancel call | — |
 | Consistent envelope + structured errors | ✅ | Every suite asserts `{success, data}` / `{success, error}` | — | — |
 | Request ids in logs, responses and errors | ✅ | Contract test matches `x-request-id` | — | `LOG_LEVEL`, log drain |
 

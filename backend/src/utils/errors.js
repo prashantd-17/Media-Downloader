@@ -72,6 +72,16 @@ export class JobCancelledError extends AppError {
   }
 }
 
+export class JobNotCancellableError extends AppError {
+  constructor(status) {
+    super(`This job is already ${status} and can no longer be cancelled.`, {
+      code: 'JOB_NOT_CANCELLABLE',
+      status: 409,
+      details: { status },
+    });
+  }
+}
+
 export class ForbiddenError extends AppError {
   constructor(message = 'You are not allowed to access this resource.', code = 'FORBIDDEN') {
     super(message, { code, status: 403 });

@@ -10,10 +10,11 @@ Base path: `/api`. Every JSON response uses one envelope.
 `x-request-id` is accepted on requests (the SPA sends one) and echoed on responses; it is also
 included in error payloads, so a user-visible error maps to exactly one log line.
 
-Status codes are meaningful, not decorative: `400` malformed input, `403` missing/incorrect job
-token, `404` unknown job or route, `410 JOB_EXPIRED`, `413` payload too large, `422` semantically
-rejected (unknown format, unsupported capability), `429 RATE_LIMITED` (with `Retry-After`),
-`503` not ready (FFmpeg/storage/worker unavailable).
+Status codes are meaningful, not decorative: `400` malformed input (including a missing or
+malformed token, reported as a field error), `403` token present but not this job's, `404` unknown job
+or route, `409` state conflict (not ready / not cancellable), `410 JOB_EXPIRED`, `413` payload too
+large, `422` semantically rejected (unknown format, unsupported capability), `429 RATE_LIMITED`
+(with `Retry-After`), `503` not ready (FFmpeg/storage/worker unavailable).
 
 ## Discovery
 
@@ -132,7 +133,10 @@ Rules the backend enforces and the UI depends on:
 * `formatId` must come from a prior inspect; otherwise `422 INVALID_FORMAT` with
   `details.available` listing the ids that are actually offered.
 * The token is a per-job secret, sent as `x-job-token` (or `?token=` for `EventSource`, which cannot
-  set headers). Wrong or missing token → `403`, unknown job → `404`. Tokens are stored hashed.
+  set headers). A missing or malformed token → `400 VALIDATION_ERROR` with
+  `details[0].field === "token"`; a well-formed but wrong token → `403 JOB_ACCESS_DENIED`; a malformed job id →
+  `400 VALIDATION_ERROR` with `details[0].field === "jobId"`; unknown job →
+  `404 JOB_NOT_FOUND`. Tokens are stored hashed, never in plain text.
 * Queue saturation → `429 QUEUE_SATURATED` rather than an unbounded backlog.
 
 ### `GET /api/jobs/:jobId`
@@ -184,9 +188,11 @@ in a URL that could be logged by a proxy.
 
 ### `DELETE /api/jobs/:jobId`
 
-Cancels a queued/running job (aborts work, deletes partial files) or deletes a finished job's files.
-Returns the terminal job object (`status: "cancelled"`). `409 JOB_NOT_CANCELLABLE` if the job has
-already finished.
+Cancels a queued or running job: aborts the work in progress and deletes its partial files. Returns
+the terminal job object (`status: "cancelled"`, `actions.canCancel === false`).
+
+`409 JOB_NOT_CANCELLABLE` when the job already finished — a completed file is removed by the TTL
+sweeper (`JOB_TTL_MS`) rather than by a cancel call.
 
 ## Error codes
 
@@ -199,9 +205,9 @@ already finished.
 | `UNSUPPORTED_CAPABILITY` | 422 | Platform cannot do what was asked (Instagram downloads). |
 | `INVALID_FORMAT` | 422 | `formatId` was not offered; `details.available` lists valid ids. |
 | `JOB_NOT_FOUND` | 404 | Unknown job id (or expired and swept). |
-| `JOB_FORBIDDEN` | 403 | Missing/incorrect capability token. |
+| `JOB_ACCESS_DENIED` | 403 | Token is valid in shape but does not belong to this job. |
 | `JOB_NOT_COMPLETE` | 409 | Download requested before completion. |
-| `JOB_NOT_CANCELLABLE` | 409 | Cancel requested for a finished job. |
+| `JOB_NOT_CANCELLABLE` | 409 | Cancel requested for a finished job (completed/failed/cancelled). |
 | `JOB_EXPIRED` | 410 | TTL passed; files were deleted. |
 | `FILE_TOO_LARGE` | 413 | Exceeds `MAX_FILE_SIZE_BYTES`. |
 | `STORAGE_FULL` | 503 | Free space below the reserve. |

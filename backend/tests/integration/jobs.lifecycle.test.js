@@ -254,7 +254,8 @@ describe('cancellation and cleanup', () => {
       method: 'DELETE',
       headers: { 'x-job-token': created.body.data.accessToken },
     });
-    assert.equal(response.status, 400);
+    assert.equal(response.status, 409);
+    assert.equal(response.body.error.code, 'JOB_NOT_CANCELLABLE');
     assert.match(response.body.error.message, /already completed/i);
   });
 

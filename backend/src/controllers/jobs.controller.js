@@ -95,15 +95,35 @@ export function createJobsController({ jobService, events, logger }) {
         res.status(206);
         res.setHeader('Content-Range', `bytes ${range.start}-${range.end}/${file.sizeBytes}`);
         res.setHeader('Content-Length', String(range.end - range.start + 1));
-        await pipeline(fs.createReadStream(file.path, { start: range.start, end: range.end }), res);
+        await streamFile(fs.createReadStream(file.path, { start: range.start, end: range.end }), res, { jobId, logger, ranged: true });
         return;
       }
 
-      await pipeline(fs.createReadStream(file.path), res);
-      logger?.info?.('download served', { jobId, bytes: file.sizeBytes });
+      await streamFile(fs.createReadStream(file.path), res, { jobId, logger, bytes: file.sizeBytes });
     },
 
   };
+}
+
+/**
+ * Streams a file to the response.
+ *
+ * A client that closes the connection mid-download (closing a player tab, cancelling a browser
+ * download) is normal traffic, not a server failure: the socket error is logged at debug level
+ * instead of surfacing as `INTERNAL_ERROR`, which would otherwise pollute error alerting.
+ */
+async function streamFile(stream, res, { jobId, logger, bytes, ranged = false }) {
+  try {
+    await pipeline(stream, res);
+    if (!ranged) logger?.info?.('download served', { jobId, bytes });
+    else logger?.debug?.('partial download served', { jobId });
+  } catch (error) {
+    const code = error?.code;
+    const socketGone = res.destroyed || code === 'ERR_STREAM_PREMATURE_CLOSE' || code === 'ECONNRESET' || code === 'EPIPE';
+    // Anything else is a genuine server-side failure and must propagate to the error middleware.
+    if (!socketGone) throw error;
+    logger?.warn?.('download interrupted by client', { jobId, code });
+  }
 }
 
 function parseRange(header, size) {
