@@ -9,6 +9,7 @@ import {
   JobNotFoundError,
   JobNotReadyError,
   ProcessingError,
+  StorageUnavailableError,
   UnsupportedUrlError,
   ValidationError,
   isAppError,
@@ -116,8 +117,25 @@ export class JobService {
     });
 
     try {
-      const workDir = await this.files.createJobDir(jobId);
-      await this.files.assertSpaceFor(0);
+      // Preparing the job directory is the first thing that touches the outside world; if the disk
+      // refuses (permissions, a path that cannot be created, a full volume) say so plainly instead
+      // of turning it into an anonymous internal failure.
+      let workDir;
+      try {
+        workDir = await this.files.createJobDir(jobId);
+        await this.files.assertSpaceFor(0);
+      } catch (error) {
+        if (isAppError(error)) throw error;
+        this.logger?.error?.('job directory could not be prepared', {
+          jobId,
+          osCode: error?.code ?? null,
+          message: error?.message,
+          stack: shortStack(error),
+        });
+        throw new StorageUnavailableError('Temporary storage could not be prepared for this job.', {
+          osCode: error?.code ?? null,
+        });
+      }
 
       this.#transition(jobId, 'validating', { message: 'Link checked' });
 
@@ -383,9 +401,16 @@ export class JobService {
       return;
     }
 
+    // Never discard the original error: without it an unexpected failure is undebuggable. The
+    // stage is exposed too (the message stays generic) so the UI can say where the job stopped.
+    const stage = job.stage ?? job.status ?? 'unknown';
     const appError = isAppError(error)
       ? error
-      : new ProcessingError('The job failed unexpectedly.', { code: 'INTERNAL_ERROR' });
+      : new ProcessingError('The job failed unexpectedly.', {
+        code: 'INTERNAL_ERROR',
+        details: { stage, reason: error?.name ?? 'Error' },
+        cause: error,
+      });
 
     const retryable = appError.retryable === true;
     const attempts = job.attempts;
@@ -426,10 +451,13 @@ export class JobService {
     this.store.counters.failed += 1;
     this.logger?.error?.('job failed', {
       jobId,
+      stage,
       code: appError.code,
       message: appError.message,
       details: appError.details,
-      cause: appError.cause?.message,
+      cause: appError.cause?.message ?? null,
+      causeName: appError.cause?.name ?? null,
+      stack: appError.cause ? shortStack(appError.cause) : null,
     });
     // Failed jobs never leave partial media behind.
     await this.files.removeJobDir(jobId).catch(() => {});
@@ -531,4 +559,11 @@ export class JobService {
       throw new ForbiddenError('This job belongs to another session.', 'JOB_ACCESS_DENIED');
     }
   }
+}
+
+/** First few stack frames, for logs only. Never sent to a client. */
+function shortStack(error) {
+  const stack = error?.stack;
+  if (typeof stack !== 'string') return null;
+  return stack.split('\n').slice(0, 6).map((line) => line.trim()).join(' | ');
 }

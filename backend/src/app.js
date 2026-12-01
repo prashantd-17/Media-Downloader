@@ -34,6 +34,10 @@ export function createApp(container) {
       origin(origin, callback) {
         if (!origin) return callback(null, true); // server-to-server / curl
         if (config.CORS_ORIGINS.includes(origin)) return callback(null, true);
+        // Development convenience: dev servers pick a random port (and previews a random host), so
+        // a loopback origin on any port is allowed outside production. Production still requires an
+        // explicit CORS_ORIGINS entry — enforced at startup by the configuration validator.
+        if (!config.IS_PRODUCTION && isLoopbackOrigin(origin)) return callback(null, true);
         logger.warn('blocked cross-origin request', { origin });
         return callback(null, false);
       },
@@ -77,4 +81,9 @@ export function createApp(container) {
   app.use(errorHandler({ logger }));
 
   return app;
+}
+
+/** True for http(s) origins that point at the developer's own machine on any port. */
+export function isLoopbackOrigin(origin) {
+  return /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?$/.test(String(origin ?? ''));
 }

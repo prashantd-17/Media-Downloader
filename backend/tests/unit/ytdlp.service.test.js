@@ -3,7 +3,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { YtDlpService, summarizeYtDlpError } from '../../src/services/processing/ytdlp.service.js';
+import {
+  YtDlpService,
+  assertSpawnableEngine,
+  engineStartFailure,
+  summarizeYtDlpError,
+} from '../../src/services/processing/ytdlp.service.js';
 import { silentLogger } from '../../src/config/logger.js';
 import { MediaUnavailableError, ProviderError, TimeoutError } from '../../src/utils/errors.js';
 
@@ -50,7 +55,7 @@ describe('YtDlpService', () => {
     const engine = service({ binaryPath: '/nonexistent/yt-dlp' });
     const status = await engine.status();
     assert.equal(status.available, false);
-    assert.match(status.reason, /not found/i);
+    assert.match(status.reason, /not found|YTDLP_PATH/i);
     await assert.rejects(() => engine.dumpJson('https://www.youtube.com/watch?v=aqz-KE-bpKQ'), MediaUnavailableError);
   });
 
@@ -193,5 +198,59 @@ describe('summarizeYtDlpError', () => {
   it('handles empty stderr', () => {
     assert.equal(summarizeYtDlpError('').code, 'PROVIDER_FAILURE');
     assert.equal(summarizeYtDlpError(undefined).code, 'PROVIDER_FAILURE');
+  });
+});
+
+describe('engine launch failures are classified, never anonymous', () => {
+  it('rejects an empty engine path with a configuration error', () => {
+    assert.throws(() => assertSpawnableEngine('   ', 'linux'), (error) => error.code === 'ENGINE_NOT_CONFIGURED');
+  });
+
+  it('refuses a .cmd/.bat shim on Windows instead of building a shell command', () => {
+    assert.throws(
+      () => assertSpawnableEngine('C:\\tools\\yt-dlp.cmd', 'win32'),
+      (error) => error.code === 'ENGINE_CONFIGURATION' && /yt-dlp\.exe/.test(error.details.hint),
+    );
+    // The same path is fine on a platform where it is just a filename.
+    assert.equal(assertSpawnableEngine('C:\\tools\\yt-dlp.cmd', 'linux'), 'C:\\tools\\yt-dlp.cmd');
+    // The official Windows executable is accepted as-is.
+    assert.equal(assertSpawnableEngine('C:\\tools\\yt-dlp.exe', 'win32'), 'C:\\tools\\yt-dlp.exe');
+  });
+
+  it('maps OS spawn codes to an actionable, non-retryable error', () => {
+    const enoent = engineStartFailure(Object.assign(new Error('spawn ENOENT'), { code: 'ENOENT' }), 'yt-dlp');
+    assert.equal(enoent.code, 'ENGINE_UNAVAILABLE');
+    assert.equal(enoent.retryable, false);
+    assert.equal(enoent.expose, true);
+    assert.equal(enoent.details.osCode, 'ENOENT');
+    assert.match(enoent.details.hint, /YTDLP_PATH|PATH/);
+    // The original error survives for the logs.
+    assert.equal(enoent.cause.code, 'ENOENT');
+  });
+
+  it('surfaces a missing executable as ENGINE_UNAVAILABLE when the download starts', async () => {
+    // Probe first (the binary exists), then remove it: the cached status still says "available",
+    // so the failure happens at spawn time — exactly the case that used to become INTERNAL_ERROR.
+    const copy = path.join(workDir, `fake-ytdlp-${process.pid}.mjs`);
+    await fs.promises.copyFile(FAKE, copy);
+    await fs.promises.chmod(copy, 0o755);
+    const engine = service({ binaryPath: copy });
+    assert.equal((await engine.status()).available, true);
+    await fs.promises.rm(copy, { force: true });
+
+    await assert.rejects(
+      () => engine.downloadStream({
+        url: 'https://www.youtube.com/watch?v=aqz-KE-bpKQ',
+        selector: '137',
+        workDir,
+        baseName: 'source-video',
+      }),
+      (error) => {
+        assert.equal(error.code, 'ENGINE_UNAVAILABLE');
+        assert.equal(error.retryable, false);
+        assert.equal(error.details.osCode, 'ENOENT');
+        return true;
+      },
+    );
   });
 });

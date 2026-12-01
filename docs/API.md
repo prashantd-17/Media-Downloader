@@ -273,4 +273,8 @@ sweeper (`JOB_TTL_MS`) rather than by a cancel call.
 | `QUEUE_SATURATED` | 429 | Too many queued jobs. |
 | `RATE_LIMITED` | 429 | Per-IP limit; `Retry-After` present. |
 | `WORKER_RESTARTED` | — | Job state after a process restart; the job is failed, not resumed silently. |
-| `INTERNAL_ERROR` | 500 | Unexpected failure. Always logged with `requestId`; never a bare stack trace. |
+| `ENGINE_UNAVAILABLE` | — (job error) | The media engine (yt-dlp) could not be started. `details.osCode` carries the OS error (`ENOENT`, `EPERM`, …) and `details.hint` the fix. Never retried. |
+| `ENGINE_CONFIGURATION` | — (job error) | `YTDLP_PATH` points at something that cannot be executed directly (for example a Windows `.cmd` shim). `details.hint` names the supported alternative. |
+| `ENGINE_NOT_CONFIGURED` | — (job error) | No engine path is configured at all. |
+| `STORAGE_UNAVAILABLE` | 503 | The job directory could not be created, measured, or has too little free space. |
+| `INTERNAL_ERROR` | 500 | Unexpected failure. `details.stage` says where the job stopped; the full cause and stack are logged server-side with the job id and request id — never sent to the browser. |

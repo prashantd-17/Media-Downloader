@@ -112,6 +112,20 @@ describe('provider failures', () => {
     assert.equal(created.body.error.code, 'UNSUPPORTED_URL');
   });
 
+  it('keeps the stage and the original cause of an unexpected failure', async () => {
+    const server = await start({ behavior: { explode: true } });
+    const { job } = await expectFailure(server, { url: 'https://media.test/clip', formatId: 'stub:clip:merge' }, ['INTERNAL_ERROR']);
+
+    // The client gets a generic message plus the stage (no stack, no paths) …
+    assert.equal(job.error.message, 'The job failed unexpectedly.');
+    assert.equal(job.error.details.reason, 'Error');
+    assert.equal(typeof job.error.details.stage, 'string');
+    assert.ok(job.error.details.stage.length > 0);
+    // … and nothing was reported as produced.
+    assert.equal(job.output, null);
+    assert.equal(job.verification, null);
+  });
+
   it('fails the job when the provider refuses to expose a media source', async () => {
     const server = await start({ behavior: { forbiddenSource: true } });
     const { job } = await expectFailure(

@@ -105,6 +105,10 @@ describe('API contract', () => {
 
     const blocked = await fetch(`${app.baseUrl}/api`, { headers: { origin: 'http://evil.example' } });
     assert.equal(blocked.headers.get('access-control-allow-origin'), null);
+
+    // A dev server that landed on a random port is still the developer's own machine.
+    const loopback = await fetch(`${app.baseUrl}/api`, { headers: { origin: 'http://localhost:60979' } });
+    assert.equal(loopback.headers.get('access-control-allow-origin'), 'http://localhost:60979');
   });
 
   it('enforces rate limits with a structured 429', async () => {
