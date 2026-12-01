@@ -162,6 +162,47 @@ const BY_CODE: Record<string, FriendlyError> = {
     canRetry: true,
     tone: 'danger',
   },
+  // The server-side engine classifications added with the stream-discovery fix. They are distinct
+  // codes so the copy can be specific instead of collapsing into "something went wrong".
+  PROVIDER_NO_FORMATS: {
+    title: 'No downloadable quality found',
+    message: 'We couldn’t find a downloadable quality for this video right now.',
+    hint: 'This is usually temporary. Please try again in a little while.',
+    canRetry: true,
+    tone: 'warning',
+  },
+  PROVIDER_PLAYER_CHALLENGE: {
+    title: 'The video could not be read',
+    message: 'We couldn’t read this video’s streams just now.',
+    hint: 'Please try again in a moment.',
+    canRetry: true,
+    tone: 'warning',
+  },
+  PROVIDER_RATE_LIMITED: {
+    title: 'Too many requests right now',
+    message: 'The platform is limiting how much this server can fetch. Please try again shortly.',
+    canRetry: true,
+    tone: 'warning',
+  },
+  PROVIDER_FORBIDDEN: {
+    title: 'The source refused the request',
+    message: 'The platform turned down this request from the server. Please try again shortly.',
+    canRetry: true,
+    tone: 'warning',
+  },
+  PROVIDER_JS_RUNTIME: {
+    title: 'This server cannot read this video',
+    message: 'The server’s download engine cannot decode this platform’s player right now.',
+    hint: 'This is a server configuration issue, not a problem with your link.',
+    canRetry: false,
+    tone: 'danger',
+  },
+  PROVIDER_UNSUPPORTED_URL: {
+    title: 'That link is not supported',
+    message: 'The download engine does not recognise this link.',
+    canRetry: false,
+    tone: 'warning',
+  },
   DOWNLOAD_FAILED: {
     title: 'The download did not finish',
     message: 'We couldn’t prepare your file. Please try another quality.',

@@ -86,6 +86,10 @@ const envSchema = z.object({
   FFMPEG_THREADS: int(1, 32, 2),
   YTDLP_PATH: z.string().default('yt-dlp'),
   ENABLE_YTDLP: booleanish.default(false),
+  // JavaScript runtimes handed to yt-dlp (`--js-runtimes`). Modern yt-dlp solves YouTube's
+  // player challenges in JS and only enables `deno` by default; `node` is always present here.
+  // Comma-separated; set it to an empty string only to deliberately disable challenge solving.
+  YTDLP_JS_RUNTIMES: z.string().default('node'),
   // Audio deliverables the catalogue may offer (filtered again by the encoders FFmpeg has).
   AUDIO_OUTPUT_FORMATS: z.string().default('m4a,mp3'),
 
@@ -180,6 +184,7 @@ export function describeConfig(config) {
     jobTtlMs: config.JOB_TTL_MS,
     maxFileSizeBytes: config.MAX_FILE_SIZE_BYTES,
     ytdlpEnabled: config.ENABLE_YTDLP,
+    ytdlpJsRuntimes: config.YTDLP_JS_RUNTIMES || '(disabled)',
     youtubeApiKey: config.YOUTUBE_API_KEY ? 'configured' : 'absent',
     instagramToken: config.INSTAGRAM_OEMBED_TOKEN ? 'configured' : 'absent',
     audioOutputs: config.AUDIO_OUTPUT_FORMATS,

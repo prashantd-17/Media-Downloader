@@ -116,6 +116,15 @@ npm run doctor
 npm start
 ```
 
+**The engine also needs a JavaScript runtime.** Since yt-dlp 2025.11 the YouTube extractor solves
+signature/`n` challenges in JavaScript, and `deno` is the only runtime it enables by default. A
+deployment with yt-dlp but no JS runtime still reports itself healthy — the health probe only runs
+`yt-dlp --version` — and then fails at inspection time with an empty format list. MediaDock therefore
+passes `--js-runtimes node` on every engine call (`YTDLP_JS_RUNTIMES`), and the Docker image verifies
+at build time that yt-dlp can actually see that runtime. If you install yt-dlp on a host without Node
+on `PATH`, install Node or point `YTDLP_JS_RUNTIMES` at a runtime that exists (`deno`, `bun`,
+`quickjs`). The API logs `yt-dlp JavaScript runtimes ready` (or a warning) at boot.
+
 On Render's Node runtime there is no `pip` guarantee, so the blueprint keeps `ENABLE_YTDLP=false`
 and the app stays in metadata-only mode unless you deploy the Docker image or add an install step
 yourself. That is stated rather than silently assumed.
@@ -128,6 +137,7 @@ yourself. That is stated rather than silently assumed.
 | `FFMPEG_THREADS` | `2` | Thread cap per FFmpeg invocation; keep it low on small instances. |
 | `ENABLE_YTDLP` | `false` | Turns on the optional stream engine. Without it the API is honest about being metadata-only. |
 | `YTDLP_PATH` | `yt-dlp` | Binary name (PATH lookup) or absolute path. Windows dev: `backend\tools\yt-dlp.exe`; Linux/Render: `/usr/local/bin/yt-dlp` or the bare name. No `.exe` is assumed. |
+| `YTDLP_JS_RUNTIMES` | `node` | JavaScript runtimes passed to `yt-dlp --js-runtimes` (comma-separated). Current yt-dlp solves YouTube's player challenges in JavaScript and enables **only `deno`** by default; without a runtime it silently degrades to a JS-less player client that often resolves **no formats at all**. `node` is always present (it runs the API), so it is the default. Set an empty value only to deliberately disable challenge solving. |
 | `AUDIO_OUTPUT_FORMATS` | `m4a,mp3` | Which audio deliverables may be offered. Entries the FFmpeg build cannot encode (no `libmp3lame`) are dropped from the catalogue instead of offered and failing. |
 
 ### Providers
@@ -304,6 +314,10 @@ platform matrix, derived from `/api/health`.
 | `ENGINE_UNAVAILABLE` (`details.osCode` = `ENOENT`) | The engine stopped being runnable after startup: wrong `YTDLP_PATH`, a moved/replaced binary, or PATH differences between the shell that started the API and the job. | Run `<YTDLP_PATH> --version` in the *same* shell, then restart the API so the probe re-runs. |
 | `ENGINE_UNAVAILABLE` (`EPERM` / `EACCES`) | The OS refused to start the process — commonly antivirus/EDR on Windows, or a `TEMP_DIR` on a synced/network drive. | Allow the binary, or point `TEMP_DIR` at a plain local path such as `D:\mediadock-temp`. MediaDock retries once from the default directory before giving up. |
 | `ENGINE_CONFIGURATION` | `YTDLP_PATH` points at a `.cmd`/`.bat` shim, which cannot be launched without a shell (MediaDock never builds shell strings). | Point `YTDLP_PATH` at `yt-dlp.exe` (pip/scoop/standalone) instead. |
+| Inspect returns `formats: []` / `downloadable: false` and the limitation starts with `Stream discovery failed:` | The engine ran and failed. The user-facing text is the classified reason; the real cause is in the API log line `yt-dlp exited non-zero` (`exitCode`, `durationMs`, `findings`, `stderrTail`, full `argv`). | Reproduce with `npm run doctor -- --inspect <url>` in the deployed container — it prints the same diagnostics without needing a browser. |
+| `findings: ["js-runtime-missing"]` in that log line / `PROVIDER_JS_RUNTIME` | yt-dlp has no JavaScript runtime, so it cannot solve YouTube's player challenges (it warns `No supported JavaScript runtime could be found`). | Install Node/deno, or set `YTDLP_JS_RUNTIMES` to a runtime that exists. The Docker image already does this and fails the build if it cannot. |
+| `findings: ["rate-limited"]` / `PROVIDER_RATE_LIMITED` | YouTube is throttling this server's IP (datacenter IPs are common victims). | Wait and retry; nothing to fix in code. MediaDock caches the failure for ~15 s so a retry storm does not make it worse. |
+| `PROVIDER_NO_FORMATS` with no findings | The extractor genuinely resolved no streams (removed media, unsupported live format, or an engine too old for the platform). | Check the URL in a browser; upgrade yt-dlp with `pip3 install -U yt-dlp`. |
 | `INTERNAL_ERROR` with `details.stage` | An unexpected internal failure — the API log line `job failed` now carries `cause`, `causeName` and the first stack frames. | Read that log line; it names the failing stage and the original error. Please include it in a bug report. |
 | `STORAGE_UNAVAILABLE` right after starting a job | The job directory could not be created or measured (permissions, locked folder, antivirus, full volume). | Check `TEMP_DIR` is writable by the user running the API; the log line `job directory could not be prepared` includes the OS code and stack. |
 | Progress stalls at "polling the API" | The browser dropped the SSE stream behind a proxy. | Harmless fallback; check for proxies buffering `text/event-stream`. |

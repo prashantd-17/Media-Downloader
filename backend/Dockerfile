@@ -22,16 +22,24 @@ ENV NODE_ENV=production \
     TEMP_DIR=/data/temp \
     LOG_LEVEL=info \
     ENABLE_YTDLP=true \
-    YTDLP_PATH=yt-dlp
+    YTDLP_PATH=yt-dlp \
+    YTDLP_JS_RUNTIMES=node
 
 ARG INSTALL_YTDLP=true
 
+# yt-dlp solves YouTube's player (nsig/n) challenges in JavaScript and enables only `deno` by
+# default. This image has no deno, but Node is already here (it runs the API), so the engine is
+# pointed at Node — without a JS runtime yt-dlp silently degrades to a JS-less player client that
+# frequently resolves no streams at all. The build fails if yt-dlp cannot see that runtime, so an
+# image can never ship in a state where YouTube inspection is doomed.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates python3 curl \
  && if [ "$INSTALL_YTDLP" != "false" ]; then \
       apt-get install -y --no-install-recommends python3-pip \
       && pip3 install --no-cache-dir --break-system-packages --upgrade yt-dlp \
-      && yt-dlp --version; \
+      && yt-dlp --version \
+      && yt-dlp --js-runtimes node --version \
+      && python3 -c "from yt_dlp import YoutubeDL; r=[v for v in YoutubeDL({'js_runtimes': {'node': {}}, 'quiet': True, 'no_warnings': True})._js_runtimes.values() if v.info]; assert r, 'yt-dlp cannot see the node JavaScript runtime'; print('yt-dlp JS runtime:', ', '.join(f'{v.info.name}-{v.info.version}' for v in r))"; \
     fi \
  && rm -rf /var/lib/apt/lists/* \
  && groupadd --system mediadock \
@@ -55,6 +63,10 @@ RUN mkdir -p /data/temp && chown -R mediadock:mediadock /data
 VOLUME ["/data/temp"]
 
 USER mediadock
+
+# Prove the unprivileged runtime user can execute both the engine and its JS runtime. Both used to
+# be assumed; a PATH change in a future base image would otherwise only show up as empty results.
+RUN node --version && yt-dlp --version && yt-dlp --js-runtimes node --version
 
 EXPOSE 8080
 

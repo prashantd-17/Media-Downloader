@@ -1,4 +1,5 @@
 import { MediaProvider } from './provider.interface.js';
+import { EngineJsonCache } from './engine-json-cache.js';
 import { mapYtDlpFormats, parseSelector } from './format.service.js';
 import {
   MediaUnavailableError,
@@ -58,7 +59,8 @@ export class InstagramProvider extends MediaProvider {
   displayName = 'Instagram';
   hosts = INSTAGRAM_HOSTS;
 
-  #cache = new Map();
+  // Same dump backs metadata and stream listing; share it and remember failures briefly.
+  #cache = new EngineJsonCache({ ttlMs: 60_000, failureTtlMs: 15_000 });
 
   constructor({ config, logger, ytdlp = null, fetchJson = defaultFetchJson, encoders = null }) {
     super();
@@ -67,7 +69,6 @@ export class InstagramProvider extends MediaProvider {
     this.ytdlp = ytdlp;
     this.fetchJson = fetchJson;
     this.encoders = encoders;
-    this.cacheTtlMs = 60_000;
   }
 
   validateUrl(url) {
@@ -95,13 +96,11 @@ export class InstagramProvider extends MediaProvider {
   }
 
   async #engineJson(content, { signal } = {}) {
-    const key = `ig:${content.contentId}`;
-    const cached = this.#cache.get(key);
-    if (cached && Date.now() - cached.at < this.cacheTtlMs) return cached.value;
-    const json = await this.ytdlp.dumpJson(content.canonicalUrl, { signal });
-    this.#cache.set(key, { at: Date.now(), value: json });
-    if (this.#cache.size > 50) this.#cache.clear();
-    return json;
+    return this.#cache.get(
+      `ig:${content.contentId}`,
+      () => this.ytdlp.dumpJson(content.canonicalUrl, { signal }),
+      { signal },
+    );
   }
 
   /** Carousels return `entries`; the first entry with a video stream is the one we can process. */
@@ -190,6 +189,13 @@ export class InstagramProvider extends MediaProvider {
     try {
       json = await this.#engineJson(content, { signal });
     } catch (error) {
+      this.logger?.warn?.('instagram stream discovery failed', {
+        contentId: content.contentId,
+        code: error?.code ?? null,
+        message: error.message,
+        retryable: error?.retryable ?? null,
+        diagnostics: error?.diagnostics ?? null,
+      });
       return {
         videoFormats: [],
         audioFormats: [],

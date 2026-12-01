@@ -24,11 +24,45 @@ if (args.includes('--version')) {
 
 // Some behaviours are addressed by video id so they survive the provider's URL canonicalisation
 // (extra query parameters are dropped on purpose).
-const BY_ID_SCENARIOS = { premiumvid1: 'premium', formatgone1: 'format-gone', nofile00001: 'nofile' };
+const BY_ID_SCENARIOS = {
+  premiumvid1: 'premium',
+  formatgone1: 'format-gone',
+  nofile00001: 'nofile',
+  // Production-shaped failure: yt-dlp 2026.x needs a JavaScript runtime to solve YouTube's player
+  // challenges; with none available it warns, degrades to a JS-less client and finds no streams.
+  jslessvid01: 'jsless',
+  noformats01: 'no-formats',
+  // Echoes the exact argv it received so tests can assert which flags we send.
+  argvecho001: 'echo-argv',
+  slowdump001: 'slow-dump',
+};
 const parsedUrl = new URL(url);
 const scenario = BY_ID_SCENARIOS[parsedUrl.searchParams.get('v') ?? ''] ?? parsedUrl.searchParams.get('case') ?? parsedUrl.pathname.split('/').pop();
 
 if (args.includes('--dump-single-json')) {
+  if (scenario === 'echo-argv') {
+    process.stdout.write(`${JSON.stringify({ title: 'argv echo', duration: 1, id: 'argvecho001', formats: [], argv: args })}\n`);
+    process.exit(0);
+  }
+  if (scenario === 'jsless') {
+    // Verbatim shape of the two lines yt-dlp 2026.11.23 emits in this situation.
+    process.stderr.write(
+      'WARNING: [youtube] No supported JavaScript runtime could be found. Only deno is enabled by default; '
+      + 'to use another runtime add  --js-runtimes RUNTIME[:PATH]  to your command/config. YouTube extraction '
+      + 'without a JS runtime has been deprecated, and some formats may be missing.\n',
+    );
+    process.stderr.write('ERROR: [youtube] abc: No video formats found!\n');
+    process.exit(1);
+  }
+  if (scenario === 'slow-dump') {
+    // Never answers: used to verify discovery timeout handling.
+    setInterval(() => {}, 1_000);
+    await new Promise(() => {});
+  }
+  if (scenario === 'no-formats') {
+    process.stderr.write('ERROR: [youtube] abc: No video formats found!\n');
+    process.exit(1);
+  }
   if (scenario === 'private') {
     process.stderr.write('ERROR: [youtube] abc: Private video. Sign in if you have been granted access\n');
     process.exit(1);
