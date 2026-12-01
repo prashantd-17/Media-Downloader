@@ -31,6 +31,7 @@ export async function createContainer(config, { logger = createLogger({ level: c
     binaryPath: config.YTDLP_PATH,
     enabled: config.ENABLE_YTDLP,
     ffmpegPath: config.FFMPEG_PATH ?? null,
+    jsRuntimes: config.YTDLP_JS_RUNTIMES,
     logger: log,
     timeoutMs: config.INSPECT_TIMEOUT_MS,
   });
@@ -44,7 +45,25 @@ export async function createContainer(config, { logger = createLogger({ level: c
     storageError = error;
     log.error('temporary storage unavailable at startup', { message: error.message, details: error.details });
   }
-  await ytdlp.status();
+  const engineStatus = await ytdlp.status();
+
+  // yt-dlp needs a JavaScript runtime to solve the platform player challenges. It degrades
+  // silently when none is available (YouTube then yields no usable formats), so make the state
+  // visible in the deploy log instead of discovering it from a vague user-facing error.
+  if (engineStatus.available) {
+    const runtimes = await ytdlp.probeJsRuntimes().catch(() => []);
+    const unavailable = runtimes.filter((runtime) => !runtime.available);
+    if (unavailable.length > 0) {
+      log.warn('yt-dlp JavaScript runtime unavailable — player challenges cannot be solved', {
+        runtimes,
+        hint: 'Install the runtime or set YTDLP_JS_RUNTIMES to one that exists (default: node).',
+      });
+    } else if (runtimes.length > 0) {
+      log.info('yt-dlp JavaScript runtimes ready', {
+        runtimes: runtimes.map((runtime) => `${runtime.name} ${runtime.version ?? ''}`.trim()),
+      });
+    }
+  }
 
   // Providers need to know which audio encoders exist so the catalogue never offers MP3 on an
   // FFmpeg build without libmp3lame, etc.

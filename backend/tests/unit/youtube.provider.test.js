@@ -7,7 +7,7 @@ import { MediaUnavailableError, ProviderError, UnsupportedError, UnsupportedUrlE
 
 const config = loadConfig({ NODE_ENV: 'test', YOUTUBE_API_KEY: 'test-key', PORT: '8099' });
 
-function fakeYtdlp({ available = true, json = null, failure = null } = {}) {
+function fakeYtdlp({ available = true, json = null, failure = null, calls = null } = {}) {
   return {
     enabled: available,
     cachedStatus: { available, version: available ? '2026.01.01' : null, checked: true, reason: available ? null : 'not installed' },
@@ -15,6 +15,7 @@ function fakeYtdlp({ available = true, json = null, failure = null } = {}) {
       return this.cachedStatus;
     },
     async dumpJson() {
+      if (calls) calls.count += 1;
       if (failure) throw failure;
       return json ?? {};
     },
@@ -143,6 +144,25 @@ describe('YouTubeProvider', () => {
     assert.equal(source.container, 'mp4');
     assert.equal(source.hasAudio, true);
     assert.ok(source.allowedHosts.includes('*.googlevideo.com'));
+  });
+
+  it('runs the engine once per inspection even when the dump fails', async () => {
+    const calls = { count: 0 };
+    const failure = new ProviderError('The media engine could not complete this request.', { code: 'PROVIDER_FAILURE' });
+    // No HTTP metadata source available: the engine is the only path, and it fails.
+    const offline = async () => {
+      throw new Error('offline');
+    };
+    const instance = provider({ ytdlp: fakeYtdlp({ failure, calls }), fetchJson: offline });
+    const content = { contentId: 'aqz-KE-bpKQ', canonicalUrl: 'https://www.youtube.com/watch?v=aqz-KE-bpKQ' };
+
+    // This is the real request shape: metadata (duration enrichment) then format discovery.
+    await assert.rejects(() => instance.getMetadata(content), (error) => error.code === 'PROVIDER_FAILURE');
+    const formats = await instance.getAvailableFormats(content);
+
+    assert.equal(calls.count, 1, 'a failing dump must not be executed twice for one inspection');
+    assert.equal(formats.videoFormats.length, 0);
+    assert.ok(formats.limitations.some((note) => /Stream discovery failed/.test(note)));
   });
 
   it('surfaces a stream discovery failure as a limitation, not a crash', async () => {

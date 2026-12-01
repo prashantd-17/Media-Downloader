@@ -1,4 +1,5 @@
 import { MediaProvider } from './provider.interface.js';
+import { EngineJsonCache } from './engine-json-cache.js';
 import { mapYtDlpFormats, parseSelector } from './format.service.js';
 import {
   MediaUnavailableError,
@@ -78,7 +79,9 @@ export class YouTubeProvider extends MediaProvider {
   displayName = 'YouTube';
   hosts = YOUTUBE_HOSTS;
 
-  #cache = new Map();
+  // Metadata and format discovery both need the same engine dump: share it (and remember a
+  // failure briefly) so one inspection never runs yt-dlp twice for the same video.
+  #cache = new EngineJsonCache({ ttlMs: 60_000, failureTtlMs: 15_000 });
 
   constructor({ config, logger, ytdlp, fetchJson = defaultFetchJson, encoders = null }) {
     super();
@@ -89,23 +92,6 @@ export class YouTubeProvider extends MediaProvider {
     this.encoders = encoders;
     // Injected so metadata paths (Data API / oEmbed) are unit-testable without network access.
     this.fetchJson = fetchJson;
-    this.cacheTtlMs = 60_000;
-  }
-
-  #cacheGet(key) {
-    const hit = this.#cache.get(key);
-    if (!hit) return null;
-    if (Date.now() - hit.at > this.cacheTtlMs) {
-      this.#cache.delete(key);
-      return null;
-    }
-    return hit.value;
-  }
-
-  #cacheSet(key, value) {
-    if (this.#cache.size > 50) this.#cache.clear();
-    this.#cache.set(key, { at: Date.now(), value });
-    return value;
   }
 
   validateUrl(url) {
@@ -128,10 +114,11 @@ export class YouTubeProvider extends MediaProvider {
   }
 
   async #engineJson(content, { signal } = {}) {
-    const cached = this.#cacheGet(`engine:${content.contentId}`);
-    if (cached) return cached;
-    const json = await this.ytdlp.dumpJson(content.canonicalUrl, { signal });
-    return this.#cacheSet(`engine:${content.contentId}`, json);
+    return this.#cache.get(
+      `engine:${content.contentId}`,
+      () => this.ytdlp.dumpJson(content.canonicalUrl, { signal }),
+      { signal },
+    );
   }
 
   async #dataApi(content, { signal } = {}) {
@@ -237,7 +224,15 @@ export class YouTubeProvider extends MediaProvider {
         const json = await this.#engineJson(content, { signal });
         if (Number.isFinite(json.duration)) primary.durationSec = json.duration;
       } catch (error) {
-        this.logger?.debug?.('duration enrichment via engine failed', { message: error.message });
+        // Logged, not swallowed: this is the exact point where a real production failure used to
+        // disappear (a debug line nobody sees) and turn into an unexplained empty catalogue.
+        this.logger?.warn?.('youtube duration enrichment via engine failed', {
+          contentId: content.contentId,
+          code: error?.code ?? null,
+          message: error.message,
+          retryable: error?.retryable ?? null,
+          diagnostics: error?.diagnostics ?? null,
+        });
       }
     }
 
@@ -271,6 +266,13 @@ export class YouTubeProvider extends MediaProvider {
     try {
       json = await this.#engineJson(content, { signal });
     } catch (error) {
+      this.logger?.warn?.('youtube stream discovery failed', {
+        contentId: content.contentId,
+        code: error?.code ?? null,
+        message: error.message,
+        retryable: error?.retryable ?? null,
+        diagnostics: error?.diagnostics ?? null,
+      });
       return {
         videoFormats: [],
         audioFormats: [],
