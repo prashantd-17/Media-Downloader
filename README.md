@@ -182,6 +182,13 @@ Docker (`Dockerfile`, `backend/Dockerfile`, `docker-compose.yml`), container hos
 caveats (sleep, ephemeral disk) and troubleshooting. It also states plainly why a serverless platform
 such as Vercel cannot host the download pipeline (4.5 MB response cap, stateless in-memory job store).
 
+**Oracle Cloud (Always Free, ARM64)** is the primary self-hosted target:
+[`docs/ORACLE-DEPLOYMENT.md`](docs/ORACLE-DEPLOYMENT.md) is the 24-section runbook (instance, nginx,
+TLS, systemd, backups, updates, rollback), with the scripts in [`deploy/oracle/`](deploy/oracle).
+Job state is now written to `STATE_DIR/jobs.json`, so queued jobs survive a restart instead of
+vanishing; [`docs/ORACLE-MIGRATION-REPORT.md`](docs/ORACLE-MIGRATION-REPORT.md) records exactly what
+was verified here and what still needs a real VPS.
+
 Nothing in the default configuration requires paid infrastructure. Free tiers sleep and lose disk on
 restart — the API reports those outcomes (`WORKER_RESTARTED`, `JOB_EXPIRED`) instead of hiding them.
 

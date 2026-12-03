@@ -49,6 +49,23 @@ export class FileService {
     }
   }
 
+  /**
+   * Total bytes currently used by job directories (plus how many there are).
+   *
+   * Used as a configurable ceiling before accepting a new job. It walks the job directories rather
+   * than trusting a counter: a crashed process, a manual copy or an orphaned directory would all
+   * make a counter drift, and this is a hard resource limit, not a statistic.
+   */
+  async totalUsage() {
+    let bytes = 0;
+    let jobCount = 0;
+    for (const dirName of await this.listJobDirs()) {
+      jobCount += 1;
+      bytes += await this.jobDirSize(dirName).catch(() => 0);
+    }
+    return { bytes, jobCount };
+  }
+
   async assertSpaceFor(bytes) {
     const stats = await this.stats();
     if (!stats.meetsMinimum) {

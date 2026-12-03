@@ -1,0 +1,10 @@
+[Unit]
+Description=Run the MediaDock backup once a day
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+Persistent=true
+RandomizedDelaySec=900
+
+[Install]
+WantedBy=timers.target

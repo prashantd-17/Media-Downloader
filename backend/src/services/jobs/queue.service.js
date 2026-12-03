@@ -33,6 +33,11 @@ export class MemoryQueue {
     return { position: this.pending.length, signal: controller.signal };
   }
 
+  /** True when the queue already owns this job (pending or running). */
+  has(jobId) {
+    return this.running.has(jobId) || this.pending.some((entry) => entry.jobId === jobId);
+  }
+
   cancel(jobId) {
     const pendingIndex = this.pending.findIndex((entry) => entry.jobId === jobId);
     if (pendingIndex >= 0) {

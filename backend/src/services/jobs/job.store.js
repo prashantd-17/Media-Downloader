@@ -39,20 +39,48 @@ function hashToken(token) {
 }
 
 /**
- * In-memory job store.
+ * Job store.
  *
- * Deliberate design note: this store does not survive a process restart, and it never claims to.
- * A restart therefore loses jobs, and clients receive JOB_NOT_FOUND rather than a false
- * "completed". Scaling beyond one process requires a shared store (see docs/DEPLOYMENT.md).
+ * The authoritative copy lives in this process (`Map`). When `persistence` is supplied, every
+ * mutation is also written to a debounced disk snapshot (see `job-persistence.js`), so a restart no
+ * longer erases jobs: `queued` ones are re-queued, interrupted ones are reported as
+ * `WORKER_RESTARTED`, and finished ones keep serving their download until the TTL expires.
+ *
+ * It still is not a shared store: two processes would each hold their own view. Scaling beyond one
+ * process still requires an external store (see docs/DEPLOYMENT.md).
  */
 export class JobStore {
-  constructor({ config, logger, clock = () => Date.now() }) {
+  constructor({ config, logger, clock = () => Date.now(), persistence = null }) {
     /** @type {Map<string, any>} */
     this.jobs = new Map();
     this.config = config;
     this.logger = logger;
     this.clock = clock;
+    this.persistence = persistence;
     this.counters = { created: 0, completed: 0, failed: 0, cancelled: 0 };
+  }
+
+  /**
+   * Restores records loaded from disk. Returns how many were accepted.
+   * Records are taken verbatim: they were written by this class, from this process's own shape.
+   * @param {any[]} records
+   */
+  hydrate(records = []) {
+    let restored = 0;
+    for (const record of records) {
+      if (!record || typeof record.id !== 'string' || this.jobs.has(record.id)) continue;
+      this.jobs.set(record.id, record);
+      restored += 1;
+    }
+    return restored;
+  }
+
+  /**
+   * Snapshot of the current state (no-op without persistence).
+   * Terminal transitions are written immediately: they are the states a client acts on.
+   */
+  #persist({ immediate = false } = {}) {
+    this.persistence?.save(this.listAll(), { immediate });
   }
 
   create(input) {
@@ -87,6 +115,9 @@ export class JobStore {
     };
     this.jobs.set(job.id, job);
     this.counters.created += 1;
+    // Immediate, not debounced: "job accepted" is the moment a client is handed an id + token. If the
+    // process dies milliseconds later, that job must still exist after the restart.
+    this.#persist({ immediate: true });
     return { job, accessToken };
   }
 
@@ -104,6 +135,7 @@ export class JobStore {
     if (!job) return null;
     const next = { ...job, ...patch, updatedAt: new Date(this.clock()).toISOString() };
     this.jobs.set(jobId, next);
+    this.#persist({ immediate: isTerminal(next.status) && !isTerminal(job.status) });
     return next;
   }
 
@@ -130,7 +162,9 @@ export class JobStore {
   }
 
   remove(jobId) {
-    return this.jobs.delete(jobId);
+    const removed = this.jobs.delete(jobId);
+    if (removed) this.#persist();
+    return removed;
   }
 
   listAll() {

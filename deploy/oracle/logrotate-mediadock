@@ -1,0 +1,12 @@
+# Rotates the optional file sink (LOG_DIRECTORY). journald output needs no logrotate.
+/var/log/mediadock/*.log {
+    daily
+    rotate 14
+    missingok
+    notifempty
+    compress
+    delaycompress
+    copytruncate
+    create 0640 mediadock mediadock
+    su mediadock mediadock
+}

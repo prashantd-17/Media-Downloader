@@ -9,6 +9,7 @@ import {
   JobNotFoundError,
   JobNotReadyError,
   ProcessingError,
+  QueueSaturatedError,
   StorageUnavailableError,
   UnsupportedUrlError,
   ValidationError,
@@ -59,6 +60,11 @@ export class JobService {
         limitations: capabilities.limitations,
       });
     }
+    // Resource ceilings (disabled by default). Refusing a *new* job is always better than letting a
+    // running one starve the box: on a 2-OCPU/200 GB free instance, one over-sized queue can fill the
+    // disk and take the API down with it.
+    await this.#assertResources();
+
     if (!(await this.ffmpeg.isReady())) {
       throw new FfmpegUnavailableError('Media processing (FFmpeg/FFprobe) is unavailable on this server, so jobs cannot be accepted.');
     }
@@ -546,6 +552,69 @@ export class JobService {
       sizeBytes: stat.size,
       contentType: job.output.contentType ?? contentTypeForFile(filePath),
     };
+  }
+
+  /**
+   * Re-queues jobs that were still `queued` when the process last stopped (restored from the disk
+   * snapshot). Safe to call on every boot: it is idempotent and never touches a job the queue
+   * already owns, so a retry timer and a restart cannot produce two workers for one job.
+   *
+   * @returns {number} jobs enqueued
+   */
+  resumeQueuedJobs() {
+    if (this.config?.JOB_RESUME_QUEUED === false) return 0;
+    let resumed = 0;
+    for (const job of this.store.listAll()) {
+      if (job.status !== 'queued') continue;
+      if (this.queue.has(job.id)) continue;
+      try {
+        this.queue.enqueue({ jobId: job.id, run: (signal) => this.#execute(job.id, signal) });
+        this.store.appendHistory(job.id, { status: 'queued', message: 'Resumed after a server restart' });
+        this.events.publish(this.store.get(job.id));
+        resumed += 1;
+      } catch (error) {
+        // A saturated queue is not a crash: the job stays `queued` in the store and is picked up by
+        // the next restart or rejected cleanly by the client.
+        this.logger?.warn?.('queued job could not be resumed', { jobId: job.id, message: error.message });
+        break;
+      }
+    }
+    if (resumed > 0) this.logger?.info?.('queued jobs resumed after restart', { resumed });
+    return resumed;
+  }
+
+  /**
+   * Refuses a *new* job when the box is already at its configured ceiling.
+   * Both limits are disabled by default (`0`), so behaviour is unchanged unless an operator opts in.
+   */
+  async #assertResources() {
+    const memoryLimit = Number(this.config.WORKER_MEMORY_LIMIT_BYTES ?? 0);
+    if (memoryLimit > 0) {
+      const rss = process.memoryUsage().rss;
+      if (rss >= memoryLimit) {
+        this.logger?.warn?.('refusing job: process memory ceiling reached', { rssBytes: rss, limitBytes: memoryLimit });
+        throw new QueueSaturatedError({
+          reason: 'memory',
+          rssBytes: rss,
+          limitBytes: memoryLimit,
+          retryAfterSeconds: 60,
+        });
+      }
+    }
+
+    const tempLimit = Number(this.config.MAX_TEMP_USAGE_BYTES ?? 0);
+    if (tempLimit > 0) {
+      const usage = await this.files.totalUsage();
+      if (usage.bytes >= tempLimit) {
+        this.logger?.warn?.('refusing job: temporary storage ceiling reached', { usedBytes: usage.bytes, limitBytes: tempLimit });
+        throw new StorageUnavailableError('The server is holding as much temporary media as it allows right now. Please try again shortly.', {
+          usedBytes: usage.bytes,
+          limitBytes: tempLimit,
+          reason: 'temp-usage-ceiling',
+          retryAfterSeconds: 300,
+        });
+      }
+    }
   }
 
   #requireJob(jobId) {

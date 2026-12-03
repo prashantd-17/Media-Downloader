@@ -52,9 +52,26 @@ const envSchema = z.object({
 
   // Browser origins allowed to call the API (comma separated).
   CORS_ORIGINS: csv.default('http://localhost:4200,http://127.0.0.1:4200'),
+  // Convenience alias used by VPS deployments: a single public frontend origin. It is *merged*
+  // into CORS_ORIGINS (which stays authoritative), so adding it can never silently open the API to
+  // a second origin the operator did not list.
+  FRONTEND_URL: z
+    .string()
+    .trim()
+    .optional()
+    .refine((value) => !value || /^https?:\/\/[^/\s]+$/.test(value), {
+      // A browser Origin is scheme + host (+ port) and nothing else. A value with a path would be
+      // added to CORS_ORIGINS and then never match, which is a silent misconfiguration.
+      message: 'FRONTEND_URL must be an origin like https://mediadock.example.com (scheme and host, no path)',
+    }),
 
   // Storage
   TEMP_DIR: z.string().optional(),
+  // Persistent, non-media state (currently the job snapshot). Kept out of TEMP_DIR on purpose:
+  // TEMP_DIR is swept aggressively, this directory must survive cleans and reboots.
+  STATE_DIR: z.string().optional(),
+  // Optional file sink; stdout/journald remains the primary log target.
+  LOG_DIRECTORY: z.string().optional(),
   STORAGE_MIN_FREE_BYTES: int(0, Number.MAX_SAFE_INTEGER, 200 * 1024 * 1024),
   MAX_FILE_SIZE_BYTES: int(1024, 4 * 1024 * 1024 * 1024, 512 * 1024 * 1024),
 
@@ -67,6 +84,16 @@ const envSchema = z.object({
   JOB_MAX_ATTEMPTS: int(1, 5, 2),
   WORKER_HEARTBEAT_MS: int(500, 60_000, 5_000),
   CLEANUP_INTERVAL_MS: int(5_000, 60 * 60 * 1000, 60_000),
+  // Durable job snapshot so a restart does not lose the queue. On by default: it costs one small
+  // JSON file and removes a class of "the server restarted and my download vanished" reports.
+  JOB_PERSISTENCE: booleanish.default(true),
+  // Re-queue jobs that were still `queued` at restart (they never started, so nothing is duplicated).
+  // Interrupted jobs are always failed with WORKER_RESTARTED — never silently resumed.
+  JOB_RESUME_QUEUED: booleanish.default(true),
+  // Resource ceilings. 0 disables a ceiling; defaults are disabled so behaviour is unchanged unless
+  // an operator opts in (deploy/oracle/.env.example sets values that suit 2 OCPU / 12 GB / 200 GB).
+  MAX_TEMP_USAGE_BYTES: int(0, Number.MAX_SAFE_INTEGER, 0),
+  WORKER_MEMORY_LIMIT_BYTES: int(0, Number.MAX_SAFE_INTEGER, 0),
 
   // Networking
   DOWNLOAD_TIMEOUT_MS: int(5_000, 60 * 60 * 1000, 10 * 60 * 1000),
@@ -121,14 +148,28 @@ function withDerivedDefaults(raw) {
   const fixtureDir = raw.FIXTURE_DIR && raw.FIXTURE_DIR.trim() !== ''
     ? path.resolve(raw.FIXTURE_DIR)
     : path.join(BACKEND_ROOT, 'tests', 'fixtures');
+  const stateDir = raw.STATE_DIR && raw.STATE_DIR.trim() !== ''
+    ? path.resolve(raw.STATE_DIR)
+    : path.join(BACKEND_ROOT, 'state');
+  const logDirectory = raw.LOG_DIRECTORY && raw.LOG_DIRECTORY.trim() !== ''
+    ? path.resolve(raw.LOG_DIRECTORY)
+    : null;
   const trustProxy = Number(raw.TRUST_PROXY);
   const audioOutputs = String(raw.AUDIO_OUTPUT_FORMATS ?? '')
     .split(',')
     .map((value) => value.trim().toLowerCase())
     .filter((value) => ['m4a', 'mp3'].includes(value));
+  const frontendUrl = typeof raw.FRONTEND_URL === 'string' ? raw.FRONTEND_URL.trim().replace(/\/+$/, '') : '';
+  const corsOrigins = frontendUrl && !raw.CORS_ORIGINS.includes(frontendUrl)
+    ? [...raw.CORS_ORIGINS, frontendUrl]
+    : raw.CORS_ORIGINS;
   return {
     ...raw,
+    CORS_ORIGINS: corsOrigins,
     TEMP_DIR: tempDir,
+    STATE_DIR: stateDir,
+    JOB_STATE_FILE: path.join(stateDir, 'jobs.json'),
+    LOG_DIRECTORY: logDirectory,
     FIXTURE_DIR: fixtureDir,
     AUDIO_OUTPUT_FORMATS: audioOutputs.length > 0 ? [...new Set(audioOutputs)] : ['m4a'],
     TRUST_PROXY: Number.isFinite(trustProxy) ? trustProxy : 1,
@@ -192,6 +233,9 @@ export function describeConfig(config) {
     nodeEnv: config.NODE_ENV,
     port: config.PORT,
     tempDir: config.TEMP_DIR,
+    stateDir: config.STATE_DIR,
+    logDirectory: config.LOG_DIRECTORY ?? '(stdout/journald)',
+    jobPersistence: config.JOB_PERSISTENCE,
     concurrency: config.JOB_CONCURRENCY,
     jobTtlMs: config.JOB_TTL_MS,
     maxFileSizeBytes: config.MAX_FILE_SIZE_BYTES,

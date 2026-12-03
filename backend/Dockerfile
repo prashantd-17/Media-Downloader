@@ -57,9 +57,18 @@ WORKDIR /app
 # Copy dependencies
 COPY --from=deps /app/node_modules ./node_modules
 
-# Fix executable permissions
-RUN chmod 755 /app/node_modules/@ffprobe-installer/linux-x64/ffprobe \
-    && chmod 755 /app/node_modules/@ffmpeg-installer/linux-x64/ffmpeg
+# Fix executable permissions on whichever platform package npm actually installed.
+#
+# The static-binary packages are per-architecture (`linux-x64`, `linux-arm64`, …). Hardcoding
+# `linux-x64` built an image that silently failed on Ampere/ARM64 hosts — the directory simply does
+# not exist there. This finds the installed pair regardless of architecture and is a no-op when the
+# binaries are absent (e.g. when FFMPEG_PATH/FFPROBE_PATH point at a system install).
+RUN find /app/node_modules/@ffmpeg-installer /app/node_modules/@ffprobe-installer \
+      -type f \( -name ffmpeg -o -name ffprobe \) -exec chmod 755 {} + 2>/dev/null || true
+
+# ARM64 note: the bundled `@ffmpeg-installer/linux-arm64` is FFmpeg 4.1 (2019) and the ffprobe
+# package is 5.2. Both run, but for production use a system FFmpeg instead — set
+# FFMPEG_PATH=/usr/bin/ffmpeg and FFPROBE_PATH=/usr/bin/ffprobe (deploy/oracle/install.sh does this).
 
 COPY --chown=mediadock:mediadock package.json ./
 COPY --chown=mediadock:mediadock src ./src
