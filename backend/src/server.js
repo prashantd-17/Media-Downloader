@@ -19,12 +19,14 @@ async function main() {
     process.exit(1);
   }
 
-  const bootstrapLogger = createLogger({ level: config.LOG_LEVEL });
+  const bootstrapLogger = createLogger({ level: config.LOG_LEVEL, logDirectory: config.LOG_DIRECTORY });
   bootstrapLogger.info('starting mediadock api', describeConfig(config));
 
   const container = await createContainer(config, { logger: bootstrapLogger });
   const { logger } = container;
 
+  // worker.start() also re-queues jobs that were still waiting when the process last stopped
+  // (see the onStarted hook in container.js). Interrupted jobs are failed honestly there first.
   await container.worker.start();
   const app = createApp(container);
 
@@ -73,6 +75,13 @@ async function main() {
       await container.worker.stop();
     } catch (error) {
       logger.error('worker shutdown failed', { message: error.message });
+    }
+    // Flush the job snapshot last: stopping the worker mutates job state (cancellations, failures),
+    // and those transitions belong in the file the next boot reads.
+    try {
+      await container.persistence?.close();
+    } catch (error) {
+      logger.error('job state flush failed', { message: error.message });
     }
     clearTimeout(forceExit);
     logger.info('shutdown complete');

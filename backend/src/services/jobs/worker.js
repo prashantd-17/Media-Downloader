@@ -10,17 +10,30 @@ import { STATUS_LABELS, isTerminal } from './job.store.js';
  *  - drives the periodic cleanup sweep.
  */
 export class Worker {
-  constructor({ queue, store, cleanup, logger, config }) {
+  /**
+   * @param {{ queue: any, store: any, cleanup: any, logger: any, config: any,
+   *           onStarted?: () => (number|Promise<number>) }} options
+   *   `onStarted` runs once recovery is done — the container uses it to re-queue jobs that were
+   *   still waiting. Living here (rather than in `server.js`) means every entrypoint, including
+   *   the integration test harness, gets the same boot sequence.
+   */
+  constructor({ queue, store, cleanup, logger, config, onStarted = null }) {
     this.queue = queue;
     this.store = store;
     this.cleanup = cleanup;
     this.logger = logger;
     this.config = config;
+    this.onStarted = onStarted;
     this.running = false;
     this.heartbeatTimer = null;
     this.lastHeartbeatAt = null;
     this.startedAt = null;
     this.recoveredJobs = 0;
+    // Jobs that were `queued` when the previous process stopped (found by recoverStaleJobs) and the
+    // subset actually handed back to the queue (reported by onStarted). They differ only if the queue
+    // refused the work or resume is disabled — worth seeing in `status()` rather than hiding.
+    this.pendingFromPreviousRun = 0;
+    this.requeuedJobs = 0;
   }
 
   async start() {
@@ -36,20 +49,41 @@ export class Worker {
     this.lastHeartbeatAt = this.startedAt;
 
     this.cleanup?.start();
+    if (this.onStarted) {
+      try {
+        // The hook returns how many jobs were handed back to the queue (0 when disabled).
+        this.requeuedJobs = Number(await this.onStarted()) || 0;
+      } catch (error) {
+        // A failed resume must not prevent the API from serving requests.
+        this.logger?.error?.('queued jobs could not be resumed', { message: error.message });
+      }
+    }
     this.logger?.info?.('worker started', {
       concurrency: this.config.JOB_CONCURRENCY,
       recoveredJobs: this.recoveredJobs,
+      requeuedJobs: this.requeuedJobs,
     });
   }
 
   /**
-   * Any non-terminal job found at boot cannot be trusted: the process that owned it is gone and
-   * no progress will ever arrive for it. Mark it failed with an explicit, user-visible reason.
+   * Jobs left non-terminal by a restart.
+   *
+   * A `queued` job never started: no child process existed, so re-queueing it is safe and is what
+   * the user expects ("I clicked download, the box rebooted, it downloaded"). Anything further along
+   * had a yt-dlp/FFmpeg child that died with the process — resuming it would mean guessing, so it is
+   * failed with an explicit reason instead, exactly as before persistence existed.
+   *
+   * @returns {number} jobs marked failed
    */
   recoverStaleJobs() {
     let recovered = 0;
+    const resumeQueued = this.config?.JOB_RESUME_QUEUED !== false;
     for (const job of this.store.listAll()) {
       if (isTerminal(job.status)) continue;
+      if (resumeQueued && job.status === 'queued') {
+        this.pendingFromPreviousRun += 1;
+        continue;
+      }
       this.store.update(job.id, {
         status: 'failed',
         stage: 'failed',
@@ -76,6 +110,8 @@ export class Worker {
       lastHeartbeatAt: this.lastHeartbeatAt,
       heartbeatAgeMs,
       recoveredJobs: this.recoveredJobs,
+      pendingFromPreviousRun: this.pendingFromPreviousRun,
+      requeuedJobs: this.requeuedJobs,
       queue: this.queue.stats(),
       cleanup: this.cleanup?.status() ?? null,
     };

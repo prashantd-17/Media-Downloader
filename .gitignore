@@ -10,6 +10,9 @@ node_modules/
 
 # ---- backend runtime ----
 backend/temp/*
+backend/state/
+backend/logs/
+*.corrupt-*
 !backend/temp/.gitkeep
 backend/coverage/
 backend/tests/.tmp/

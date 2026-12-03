@@ -1,0 +1,53 @@
+# MediaDock API + in-process media worker.
+#
+# One process owns the HTTP listener, the job queue, the download/FFmpeg children and the cleanup
+# sweeper — exactly as it did on Render/Docker. systemd replaces the platform's process supervisor:
+# it starts the service at boot, restarts it after a crash, and delivers SIGTERM on stop so the
+# application's own graceful shutdown (drain the queue, flush job state) runs.
+[Unit]
+Description=MediaDock API (Express + media worker)
+Documentation=file:///opt/mediadock/app/docs/ORACLE-DEPLOYMENT.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=mediadock
+Group=mediadock
+WorkingDirectory=/opt/mediadock/app/backend
+EnvironmentFile=/etc/mediadock/api.env
+ExecStart=/usr/bin/node src/server.js
+
+# The app handles SIGTERM itself (stop accepting, drain, flush the job snapshot).
+KillSignal=SIGTERM
+KillMode=mixed
+TimeoutStopSec=45
+Restart=always
+RestartSec=5
+# Never give up restarting: a flapping service must stay visible in `systemctl status`.
+StartLimitIntervalSec=0
+
+# Logs go to the journal (structured JSON on stdout/stderr) and, when LOG_DIRECTORY is set, to
+# /var/log/mediadock/mediadock-api.log which logrotate handles.
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=mediadock-api
+
+# --- hardening (kept compatible with yt-dlp/FFmpeg writing into TEMP_DIR) ---------------
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/mediadock /var/log/mediadock
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+# The box runs one API + one worker; cap the blast radius of a runaway encode.
+# (Commented: MemoryMax would OOM-kill a legitimate large mux. Enable on a busy instance.)
+#MemoryMax=6G
+LimitNOFILE=8192
+
+[Install]
+WantedBy=multi-user.target

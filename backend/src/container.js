@@ -11,6 +11,7 @@ import { InstagramProvider } from './services/media/instagram.provider.js';
 import { FixtureProvider } from './services/media/fixture.provider.js';
 import { MetadataService } from './services/media/metadata.service.js';
 import { JobStore } from './services/jobs/job.store.js';
+import { JobPersistence } from './services/jobs/job-persistence.js';
 import { JobEvents } from './services/jobs/events.service.js';
 import { MemoryQueue } from './services/jobs/queue.service.js';
 import { JobService } from './services/jobs/job.service.js';
@@ -82,7 +83,24 @@ export async function createContainer(config, { logger = createLogger({ level: c
     registry.register(new FixtureProvider({ config, logger: log, ffmpeg }));
   }
 
-  const store = new JobStore({ config, logger: log });
+  // Durable job state: one JSON snapshot in STATE_DIR. Enabled by default because it removes the
+  // "restart = my job disappeared" failure mode; JOB_PERSISTENCE=false restores pure in-memory
+  // behaviour for anyone who wants it (tests construct JobStore directly and are unaffected).
+  const persistence = config.JOB_PERSISTENCE
+    ? new JobPersistence({ file: config.JOB_STATE_FILE, logger: log })
+    : null;
+  const store = new JobStore({ config, logger: log, persistence });
+  if (persistence) {
+    const restored = await persistence.load();
+    const hydrated = store.hydrate(restored.records);
+    if (hydrated > 0 || restored.savedAt) {
+      log.info('job state restored', {
+        file: config.JOB_STATE_FILE,
+        restored: hydrated,
+        savedAt: restored.savedAt,
+      });
+    }
+  }
   const events = new JobEvents({ logger: log });
   const queue = new MemoryQueue({ concurrency: config.JOB_CONCURRENCY, logger: log });
   const metadataService = new MetadataService({ registry, config, logger: log });
@@ -100,7 +118,16 @@ export async function createContainer(config, { logger = createLogger({ level: c
     logger: log,
   });
   const cleanup = new CleanupService({ store, files, logger: log, config });
-  const worker = new Worker({ queue, store, cleanup, logger: log, config });
+  const worker = new Worker({
+    queue,
+    store,
+    cleanup,
+    logger: log,
+    config,
+    // Boot order matters: recovery has already failed interrupted jobs by the time this runs, so
+    // only jobs that genuinely never started are handed back to the queue.
+    onStarted: () => jobService.resumeQueuedJobs(),
+  });
 
   return {
     config,
@@ -118,6 +145,7 @@ export async function createContainer(config, { logger = createLogger({ level: c
     jobService,
     cleanup,
     worker,
+    persistence,
     storageError,
   };
 }

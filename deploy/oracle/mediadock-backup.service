@@ -1,0 +1,10 @@
+[Unit]
+Description=MediaDock daily backup (job state + configuration)
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/opt/mediadock/app/deploy/oracle/backup.sh
+Nice=10
+IOSchedulingClass=idle

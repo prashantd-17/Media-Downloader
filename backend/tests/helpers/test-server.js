@@ -30,6 +30,9 @@ export async function startTestServer({ env = {}, behavior = {}, registerStub = 
     PORT: '8099',
     LOG_LEVEL: 'silent',
     TEMP_DIR: tempDir,
+    // Hermetic job state: without this every test server would share backend/state/jobs.json and
+    // jobs from one test would surface in the next.
+    STATE_DIR: path.join(tempDir, 'state'),
     ENABLE_FIXTURE_PROVIDER: 'true',
     FIXTURE_DIR: path.join(import.meta.dirname, '..', 'fixtures'),
     // The stub origin is 127.0.0.1, so the permissive policy is required for these tests.
@@ -92,6 +95,8 @@ export async function startTestServer({ env = {}, behavior = {}, registerStub = 
     },
     async close() {
       await container.worker.stop();
+      // Mirror the real SIGTERM path: flush the job snapshot before the store goes away.
+      await container.persistence?.close().catch(() => {});
       await new Promise((resolve) => server.close(resolve));
       await media.close();
       await fs.promises.rm(tempDir, { recursive: true, force: true });
